@@ -1,0 +1,2 @@
+import { INDIA_QUIZ_QUESTIONS } from './indiaQuizData';
+export { INDIA_QUIZ_QUESTIONS as BENGALI_QUIZ_QUESTIONS };

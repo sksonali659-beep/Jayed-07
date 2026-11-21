@@ -1,0 +1,495 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. GLOBAL SAFETY NET: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // GLOBAL PRIMITIVES & RBAC HELPERS
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 254;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail()
+        && request.auth.token.email == 'sksonali659@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidLanguage(lang) {
+      return lang is string
+        && lang.size() >= 5
+        && lang.size() <= 20
+        && lang in ['Bengali', 'Banglish', 'Hinglish', 'Hindi', 'English'];
+    }
+
+    function isValidGender(gender) {
+      return gender is string
+        && gender.size() >= 4
+        && gender.size() <= 15
+        && gender in ['male', 'female', 'unspecified'];
+    }
+
+    // ---------------------------------------------------------
+    // COLLECTION 1: /users/{uid}
+    // ---------------------------------------------------------
+    function isValidUserShape(data) {
+      return data.keys().hasAll([
+          'name',
+          'email',
+          'avatar',
+          'coins',
+          'streak',
+          'language',
+          'gender',
+          'createdAt',
+          'lastActive',
+          'banned',
+          'premiumUntil'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'email',
+          'avatar',
+          'coins',
+          'streak',
+          'language',
+          'gender',
+          'createdAt',
+          'lastActive',
+          'banned',
+          'premiumUntil'
+        ])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.avatar is string
+        && data.avatar.size() >= 1
+        && data.avatar.size() <= 500
+        && data.coins is int
+        && data.coins >= 0
+        && data.coins <= 10000000
+        && data.streak is int
+        && data.streak >= 0
+        && data.streak <= 10000
+        && isValidLanguage(data.language)
+        && isValidGender(data.gender)
+        && data.createdAt is timestamp
+        && data.lastActive is timestamp
+        && data.banned is bool
+        && (data.premiumUntil == null || data.premiumUntil is timestamp);
+    }
+
+    function isUserProfileSelfUpdateAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'avatar',
+          'coins',
+          'streak',
+          'language',
+          'gender',
+          'lastActive'
+        ])
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().banned == existing().banned
+        && incoming().premiumUntil == existing().premiumUntil
+        && incoming().lastActive == request.time;
+    }
+
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && isVerifiedEmail()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserShape(incoming())
+        && incoming().email == request.auth.token.email
+        && incoming().banned == false
+        && incoming().premiumUntil == null
+        && incoming().createdAt == request.time
+        && incoming().lastActive == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidUserShape(incoming())
+        && (
+          isAdmin()
+          || (
+            isVerifiedEmail()
+            && isOwner(uid)
+            && existing().banned == false
+            && isUserProfileSelfUpdateAction()
+          )
+        );
+
+      allow delete: if (isOwner(uid) || isAdmin()) && isValidId(uid);
+    }
+
+    // ---------------------------------------------------------
+    // COLLECTION 2: /config/{configId}
+    // ---------------------------------------------------------
+    function isValidConfigWrite(data) {
+      return data.subscriptionMode is bool
+        && data.maintenanceMode is bool
+        && data.maintenanceMessage is string
+        && data.maintenanceMessage.size() <= 500
+        && data.announcementBanner is string
+        && data.announcementBanner.size() <= 500
+        && data.supportLink is string
+        && data.supportLink.size() <= 300
+        && data.upiId is string
+        && data.upiId.size() <= 120;
+    }
+
+    match /config/{configId} {
+      allow get: if configId == 'app';
+      allow list: if false;
+      allow create: if isAdmin() && configId == 'app' && isValidConfigWrite(incoming());
+      allow update: if isAdmin() && configId == 'app' && isValidConfigWrite(incoming());
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // COLLECTION 3: /payments/{paymentId}
+    // ---------------------------------------------------------
+    function isValidPaymentShape(data) {
+      return data.keys().hasAll([
+          'uid',
+          'userId',
+          'planId',
+          'planName',
+          'amountInr',
+          'status',
+          'createdAt',
+          'utr',
+          'paymentCode'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'userId',
+          'planId',
+          'planName',
+          'amountInr',
+          'status',
+          'createdAt',
+          'utr',
+          'paymentCode',
+          'payerName'
+        ])
+        && isValidId(data.uid)
+        && isValidId(data.userId)
+        && data.uid == data.userId
+        && isValidId(data.planId)
+        && data.planName is string
+        && data.planName.size() >= 1
+        && data.planName.size() <= 80
+        && data.amountInr is int
+        && data.amountInr >= 1
+        && data.amountInr <= 100000
+        && data.status is string
+        && data.status.size() == 7
+        && data.status == 'pending'
+        && data.createdAt is timestamp
+        && data.utr is string
+        && data.utr.size() == 12
+        && data.utr.matches('^[0-9]{12}$')
+        && data.paymentCode is string
+        && data.paymentCode.size() == 8
+        && data.paymentCode.matches('^[A-Z0-9]{8}$')
+        && (
+          !('payerName' in data)
+          || (
+            data.payerName is string
+            && data.payerName.size() >= 1
+            && data.payerName.size() <= 60
+          )
+        );
+    }
+
+    function isValidPaymentAdminUpdate(data) {
+      return data.status is string
+        && data.status.size() >= 7
+        && data.status.size() <= 10
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.utr is string
+        && data.utr.size() == 12
+        && data.utr.matches('^[0-9]{12}$');
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isSignedIn()
+        && isValidId(paymentId)
+        && (resource == null || existing().userId == request.auth.uid || existing().uid == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn()
+        && (resource.data.userId == request.auth.uid || resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn()
+        && isVerifiedEmail()
+        && isValidId(paymentId)
+        && isValidPaymentShape(incoming())
+        && paymentId == incoming().utr
+        && incoming().uid == request.auth.uid
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(paymentId)
+        && isValidPaymentAdminUpdate(incoming());
+
+      allow delete: if isAdmin() && isValidId(paymentId);
+    }
+
+    // ---------------------------------------------------------
+    // COLLECTION 4: /characters/{characterId}
+    // ---------------------------------------------------------
+    function isValidCharacterCreate(data) {
+      return isValidId(data.id)
+        && isValidId(data.creatorUid)
+        && data.creatorName is string
+        && data.creatorName.size() >= 1
+        && data.creatorName.size() <= 60
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.avatar is string
+        && data.avatar.size() >= 1
+        && data.avatar.size() <= 500
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 1000
+        && data.openingLine is string
+        && data.openingLine.size() >= 1
+        && data.openingLine.size() <= 1000
+        && data.personality is string
+        && data.personality.size() >= 1
+        && data.personality.size() <= 1000
+        && data.genre is string
+        && data.genre.size() >= 1
+        && data.genre.size() <= 40
+        && isValidLanguage(data.language)
+        && data.isNatok is bool
+        && data.status is string
+        && data.status.size() >= 7
+        && data.status.size() <= 10
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.rejectionReason is string
+        && data.rejectionReason.size() <= 300
+        && data.hidden is bool
+        && data.isFeatured is bool
+        && data.isTop50 is bool
+        && data.isBengaliTab is bool
+        && data.isCharacterOfTheDay is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /characters/{characterId} {
+      allow get: if isValidId(characterId)
+        && (
+          (existing().status == 'approved' && existing().hidden == false)
+          || (isSignedIn() && existing().creatorUid == request.auth.uid)
+          || isAdmin()
+        );
+
+      allow list: if (resource.data.status == 'approved' && resource.data.hidden == false)
+        || (isSignedIn() && resource.data.creatorUid == request.auth.uid)
+        || isAdmin();
+
+      allow create: if isSignedIn()
+        && isVerifiedEmail()
+        && isValidId(characterId)
+        && isValidCharacterCreate(incoming())
+        && incoming().id == characterId
+        && (
+          isAdmin()
+          || (
+            incoming().creatorUid == request.auth.uid
+            && incoming().status == 'pending'
+            && incoming().hidden == false
+            && incoming().isFeatured == false
+            && incoming().isTop50 == false
+            && incoming().isCharacterOfTheDay == false
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
+
+      allow update: if isAdmin()
+        && isValidId(characterId)
+        && isValidCharacterCreate(incoming());
+
+      allow delete: if isAdmin() && isValidId(characterId);
+    }
+
+    // ---------------------------------------------------------
+    // COLLECTION 5: /reports/{reportId}
+    // ---------------------------------------------------------
+    function isValidReportShape(data) {
+      return data.keys().hasAll([
+          'reporterUid',
+          'reporterName',
+          'targetType',
+          'characterId',
+          'characterName',
+          'messageText',
+          'reason',
+          'details',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'reporterUid',
+          'reporterName',
+          'targetType',
+          'characterId',
+          'characterName',
+          'messageText',
+          'reason',
+          'details',
+          'status',
+          'createdAt'
+        ])
+        && isValidId(data.reporterUid)
+        && data.reporterName is string
+        && data.reporterName.size() >= 1
+        && data.reporterName.size() <= 60
+        && data.targetType is string
+        && data.targetType.size() >= 7
+        && data.targetType.size() <= 10
+        && data.targetType in ['character', 'message']
+        && isValidId(data.characterId)
+        && data.characterName is string
+        && data.characterName.size() >= 1
+        && data.characterName.size() <= 80
+        && data.messageText is string
+        && data.messageText.size() <= 1000
+        && data.reason is string
+        && data.reason.size() >= 1
+        && data.reason.size() <= 120
+        && data.details is string
+        && data.details.size() <= 500
+        && data.status is string
+        && data.status.size() >= 7
+        && data.status.size() <= 10
+        && data.status in ['pending', 'resolved']
+        && data.createdAt is timestamp;
+    }
+
+    match /reports/{reportId} {
+      allow get: if isAdmin() && isValidId(reportId);
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && isVerifiedEmail()
+        && isValidId(reportId)
+        && isValidReportShape(incoming())
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && isValidReportShape(incoming());
+
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // ---------------------------------------------------------
+    // COLLECTION 6: /logs/{logId}
+    // ---------------------------------------------------------
+    function isValidAdminLogShape(data) {
+      return data.keys().hasAll([
+          'adminEmail',
+          'action',
+          'targetType',
+          'targetId',
+          'targetLabel',
+          'details',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'adminEmail',
+          'action',
+          'targetType',
+          'targetId',
+          'targetLabel',
+          'details',
+          'createdAt'
+        ])
+        && data.adminEmail is string
+        && data.adminEmail.size() >= 3
+        && data.adminEmail.size() <= 254
+        && data.action is string
+        && data.action.size() >= 1
+        && data.action.size() <= 120
+        && data.targetType is string
+        && data.targetType.size() >= 1
+        && data.targetType.size() <= 60
+        && isValidId(data.targetId)
+        && data.targetLabel is string
+        && data.targetLabel.size() >= 1
+        && data.targetLabel.size() <= 120
+        && data.details is string
+        && data.details.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    match /logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAdminLogShape(incoming())
+        && incoming().adminEmail == request.auth.token.email
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(logId)
+        && isValidAdminLogShape(incoming());
+
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+  }
+}

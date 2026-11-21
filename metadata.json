@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Kahani AI",
+  "description": "An unlimited, free AI character chat and storytelling app featuring personalized companions and interactive narratives for everyone.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

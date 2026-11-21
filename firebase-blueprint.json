@@ -1,0 +1,413 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile record stored at users/{uid}.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the user.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Google account email address of the user.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "avatar": {
+          "type": "string",
+          "description": "Emoji avatar or profile photo URL.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Current free coin balance of the user."
+        },
+        "streak": {
+          "type": "integer",
+          "description": "Current daily login streak count."
+        },
+        "language": {
+          "type": "string",
+          "description": "Preferred interface and studio default language.",
+          "enum": ["Bengali", "Banglish", "Hinglish", "Hindi", "English"]
+        },
+        "gender": {
+          "type": "string",
+          "description": "User gender preference.",
+          "enum": ["male", "female", "unspecified"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user record was first created."
+        },
+        "lastActive": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user was last active."
+        },
+        "banned": {
+          "type": "boolean",
+          "description": "Whether the account is paused/banned."
+        },
+        "premiumUntil": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp until which premium subscription is active, or null."
+        }
+      },
+      "required": [
+        "name",
+        "email",
+        "avatar",
+        "coins",
+        "streak",
+        "language",
+        "gender",
+        "createdAt",
+        "lastActive",
+        "banned",
+        "premiumUntil"
+      ]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global application configuration document at config/app.",
+      "type": "object",
+      "properties": {
+        "subscriptionMode": {
+          "type": "boolean",
+          "description": "Master switch for Subscription mode (OFF by default)."
+        },
+        "maintenanceMode": {
+          "type": "boolean",
+          "description": "Whether the app is in maintenance mode."
+        },
+        "maintenanceMessage": {
+          "type": "string",
+          "description": "Message shown when maintenance mode is active.",
+          "maxLength": 500
+        },
+        "announcementBanner": {
+          "type": "string",
+          "description": "Announcement banner text shown at the top of Home.",
+          "maxLength": 500
+        },
+        "dailyAiLimit": {
+          "type": "integer",
+          "description": "Daily AI message limit for free users."
+        },
+        "supportLink": {
+          "type": "string",
+          "description": "Support email or URL.",
+          "maxLength": 300
+        },
+        "upiId": {
+          "type": "string",
+          "description": "Merchant UPI ID for manual UPI payments.",
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "subscriptionMode",
+        "maintenanceMode",
+        "maintenanceMessage",
+        "announcementBanner",
+        "dailyAiLimit",
+        "supportLink",
+        "upiId"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Hardened UPI UTR payment verification submission stored at payments/{paymentId}.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID of the user submitting the payment.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "userId": {
+          "type": "string",
+          "description": "UID of the user submitting the payment (same as uid).",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "planId": {
+          "type": "string",
+          "description": "Identifier of the selected plan.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "planName": {
+          "type": "string",
+          "description": "Display name of the selected plan from config.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "amountInr": {
+          "type": "integer",
+          "description": "Plan price in INR from config."
+        },
+        "status": {
+          "type": "string",
+          "description": "Verification status.",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the payment record was created."
+        },
+        "utr": {
+          "type": "string",
+          "description": "12-digit UPI Transaction Reference number.",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^[0-9]{12}$"
+        },
+        "paymentCode": {
+          "type": "string",
+          "description": "Unique 8-character alphanumeric payment code.",
+          "minLength": 8,
+          "maxLength": 8,
+          "pattern": "^[A-Z0-9]{8}$"
+        },
+        "payerName": {
+          "type": "string",
+          "description": "Optional name shown in the user's UPI app.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "rejectNote": {
+          "type": "string",
+          "description": "Optional rejection reason written by admin.",
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "uid",
+        "userId",
+        "planId",
+        "planName",
+        "amountInr",
+        "status",
+        "createdAt",
+        "utr",
+        "paymentCode"
+      ]
+    },
+    "CommunityCharacter": {
+      "title": "CommunityCharacter",
+      "description": "User-created character or natok stored at characters/{characterId}.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "creatorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "avatar": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "openingLine": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "personality": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "genre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "language": {
+          "type": "string",
+          "enum": ["Bengali", "Banglish", "Hinglish", "Hindi", "English"]
+        },
+        "isNatok": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "isFeatured": {
+          "type": "boolean"
+        },
+        "isTop50": {
+          "type": "boolean"
+        },
+        "isBengaliTab": {
+          "type": "boolean"
+        },
+        "isCharacterOfTheDay": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "creatorUid",
+        "creatorName",
+        "name",
+        "title",
+        "avatar",
+        "description",
+        "openingLine",
+        "personality",
+        "genre",
+        "language",
+        "isNatok",
+        "status",
+        "rejectionReason",
+        "hidden",
+        "isFeatured",
+        "isTop50",
+        "isBengaliTab",
+        "isCharacterOfTheDay",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "User report on a character or chat message stored at reports/{reportId}.",
+      "type": "object",
+      "properties": {
+        "reporterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["character", "message"]
+        },
+        "characterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "messageText": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "resolved"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "reporterUid",
+        "reporterName",
+        "targetType",
+        "characterId",
+        "characterName",
+        "messageText",
+        "reason",
+        "details",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profile records."
+    },
+    "/config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "App configuration document at config/app."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Manual UPI UTR payment records."
+    },
+    "/characters/{characterId}": {
+      "schema": { "$ref": "#/entities/CommunityCharacter" },
+      "description": "User-created characters and natoks."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "User safety reports on characters and messages."
+    }
+  }
+}

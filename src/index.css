@@ -1,0 +1,510 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    /* 1. Two Font Families with Matching Bengali & Devanagari Support */
+    --font-sans: 'Plus Jakarta Sans', 'Noto Sans Bengali', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+    --font-display: 'Playfair Display', 'Noto Serif Bengali', 'Noto Serif Devanagari', Georgia, serif;
+    --font-heading: var(--font-display);
+    --font-serif: var(--font-display);
+    --font-poster-bengali: var(--font-display);
+    --font-poster-hindi: var(--font-display);
+    --font-poster-english: var(--font-display);
+
+    /* 2. Strict 5-Step Type Scale */
+    --text-1: 0.6875rem; /* 11px - chips, micro tags */
+    --text-2: 0.8125rem; /* 13px - captions, secondary copy, buttons */
+    --text-3: 0.9375rem; /* 15px - body prose, list titles */
+    --text-4: 1.125rem;  /* 18px - section titles, card headers */
+    --text-5: 1.625rem;  /* 26px - hero titles, display metrics */
+
+    /* 3. Strict 5-Step Spacing Scale (4, 8, 12, 16, 24) & Two Corner Radii (12, 20) */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 24px;
+    --radius-12: 12px;
+    --radius-20: 20px;
+
+    /* 4. Core Palette */
+    --bg-canvas: #0B0B0B;
+    --bg-card: #1F2126;
+    --accent-crimson: #E5173F;
+    --gold-coin: #F59E0B;
+  }
+
+  html, body {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+    line-height: 1.6;
+    background-color: #0B0B0B;
+    color: #FFFFFF;
+    overscroll-behavior-y: none;
+  }
+
+  /* Subtle hand-crafted film grain texture across large dark surfaces */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0.028;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* Ensure complex scripts (Bengali matras, Devanagari conjuncts) never clip or break */
+  p, span, div, button, input, textarea {
+    line-height: 1.55;
+    font-feature-settings: "kern" 1, "liga" 1, "clig" 1;
+  }
+
+  h1, h2, h3, h4, .font-brand-serif, .font-display {
+    font-family: var(--font-display);
+    line-height: 1.32;
+    letter-spacing: -0.01em;
+  }
+
+  /* Requirement 1: Universal press feedback (scale 0.97 + small spring return < 200ms) */
+  button,
+  [role="button"],
+  [role="switch"],
+  [data-pressable="true"] {
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
+    will-change: transform;
+  }
+
+  button:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):active,
+  [data-pressable="true"]:active,
+  .kahani-pressable:active {
+    transform: scale3d(0.97, 0.97, 1) !important;
+  }
+
+  input, textarea, .message-text {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+}
+
+/* Expressive Display Font Utility */
+.font-brand-serif,
+.font-display,
+.font-poster-bengali,
+.font-poster-hindi,
+.font-poster-english {
+  font-family: var(--font-display);
+  line-height: 1.3;
+}
+
+/* 5-Size Typographic Scale Utilities */
+.type-xs {
+  font-size: var(--text-1);
+  line-height: 1.45;
+}
+.type-sm {
+  font-size: var(--text-2);
+  line-height: 1.5;
+}
+.type-base {
+  font-size: var(--text-3);
+  line-height: 1.6;
+}
+.type-lg {
+  font-size: var(--text-4);
+  line-height: 1.35;
+}
+.type-xl {
+  font-size: var(--text-5);
+  line-height: 1.22;
+}
+
+/* Layered Card Depth: #1F2126 surface + 1px soft border + faint top highlight + soft shadow + press spring */
+.kahani-card {
+  background-color: #1F2126;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.09),
+    0 10px 26px -6px rgba(0, 0, 0, 0.65);
+  transition:
+    transform 190ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.kahani-card.cursor-pointer:active {
+  transform: scale3d(0.97, 0.97, 1);
+}
+
+/* Poster Frame: 12px inner radius + thin inner border */
+.poster-frame {
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.2);
+}
+
+/* Soft Crimson Glow for Active Tab & Primary Buttons */
+.glow-crimson-btn {
+  background-color: #E5173F;
+  color: #FFFFFF;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    0 6px 20px -2px rgba(229, 23, 63, 0.55);
+}
+.glow-crimson-btn:hover {
+  background-color: #c91235;
+}
+
+.glow-crimson-tab {
+  box-shadow: 0 0 18px 2px rgba(229, 23, 63, 0.38);
+}
+
+/* Custom scrollbar hiding utility */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Glassmorphism helpers (static, never animated) */
+.glass-panel {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* ============================================================================
+   MICRO-INTERACTIONS (Transform & Opacity Only, < 250ms, 60fps Android Smooth)
+   ============================================================================ */
+
+/* 2. Screen Transitions: soft slide & fade under 200ms */
+@keyframes screenSlideFadeIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-fadeIn,
+.screen-transition-enter {
+  animation: screenSlideFadeIn 190ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 3. Staggered Card Row Fade-Up (40ms apart via inline animation-delay) */
+@keyframes cardRowFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.kahani-stagger-card {
+  opacity: 0;
+  animation: cardRowFadeUp 210ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 3B. Skeleton Shimmer Placeholders (transform-only sweep, zero spinners) */
+@keyframes skeletonSweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: #1F2126;
+}
+
+.skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.07) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: skeletonSweep 1250ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 4. Chat Bubble Slide-Up & Typing Dots Bounce */
+@keyframes chatBubbleSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.chat-bubble-enter {
+  animation: chatBubbleSlideUp 185ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes typingDotBounce {
+  0%, 80%, 100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.55;
+  }
+  40% {
+    transform: translate3d(0, -4px, 0);
+    opacity: 1;
+  }
+}
+
+.typing-dot-bounce {
+  animation: typingDotBounce 900ms infinite ease-in-out;
+}
+
+/* 5. Meters: Smooth bar fill, floating "+2" / "-3", and single bar flash on big change */
+.meter-bar-fill {
+  transition: transform 230ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+@keyframes meterDeltaFloat {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 2px, 0) scale(0.95);
+  }
+  30% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(1);
+  }
+}
+
+.meter-delta-float {
+  animation: meterDeltaFloat 950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes meterBigFlash {
+  0% {
+    transform: scale3d(1, 1, 1);
+    opacity: 1;
+  }
+  45% {
+    transform: scale3d(1.03, 1.03, 1);
+    opacity: 0.88;
+  }
+  100% {
+    transform: scale3d(1, 1, 1);
+    opacity: 1;
+  }
+}
+
+.meter-big-flash {
+  animation: meterBigFlash 240ms cubic-bezier(0.34, 1.56, 0.64, 1) 1;
+  border-color: rgba(245, 158, 11, 0.55) !important;
+}
+
+/* 6. Streak Flame Flicker & Coin Pill Pulse */
+@keyframes flameFlicker {
+  0%, 100% {
+    transform: scale3d(1, 1, 1) rotate(0deg);
+    opacity: 0.96;
+  }
+  35% {
+    transform: scale3d(1.06, 1.04, 1) rotate(-3deg);
+    opacity: 1;
+  }
+  70% {
+    transform: scale3d(0.97, 1.05, 1) rotate(2.5deg);
+    opacity: 0.92;
+  }
+}
+
+.animate-flame-flicker {
+  animation: flameFlicker 1800ms ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+@keyframes coinPillPulse {
+  0% {
+    transform: scale3d(1, 1, 1);
+  }
+  50% {
+    transform: scale3d(1.12, 1.12, 1);
+  }
+  100% {
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+.coin-pill-pulse {
+  animation: coinPillPulse 210ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* 7. Sliding Switch Thumb & Chip Pop */
+.switch-thumb-slide {
+  transition: transform 185ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: transform;
+}
+
+@keyframes chipSelectPop {
+  0% {
+    transform: scale3d(0.95, 0.95, 1);
+  }
+  55% {
+    transform: scale3d(1.05, 1.05, 1);
+  }
+  100% {
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+.chip-pop-active {
+  animation: chipSelectPop 190ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* 8. Pull-to-refresh cup rock */
+@keyframes pullCupRock {
+  0%, 100% {
+    transform: rotate(-8deg) scale(1);
+  }
+  50% {
+    transform: rotate(8deg) scale(1.08);
+  }
+}
+
+.pull-refresh-cup-rock {
+  animation: pullCupRock 420ms ease-in-out infinite;
+}
+
+/* ============================================================================
+   REDUCED MOTION COMPLIANCE: Turn all motion into simple fast fades (<=160ms)
+   ============================================================================ */
+@keyframes simpleFadeOnly {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):active,
+  [data-pressable="true"]:active,
+  .kahani-pressable:active,
+  .kahani-card.cursor-pointer:active {
+    transform: none !important;
+    opacity: 0.82 !important;
+  }
+
+  .animate-fadeIn,
+  .screen-transition-enter,
+  .kahani-stagger-card,
+  .chat-bubble-enter,
+  .chip-pop-active,
+  .meter-big-flash,
+  .coin-pill-pulse {
+    animation: simpleFadeOnly 140ms linear forwards !important;
+    animation-delay: 0ms !important;
+    transform: none !important;
+  }
+
+  .animate-flame-flicker,
+  .typing-dot-bounce,
+  .pull-refresh-cup-rock,
+  .skeleton-shimmer::after {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .meter-delta-float {
+    animation: simpleFadeOnly 140ms linear forwards !important;
+    transform: none !important;
+  }
+
+  .switch-thumb-slide,
+  .meter-bar-fill {
+    transition-duration: 120ms !important;
+  }
+}
+
+html.reduce-motion-active button:not(:disabled):active,
+html.reduce-motion-active [role="button"]:not([aria-disabled="true"]):active,
+html.reduce-motion-active [data-pressable="true"]:active,
+html.reduce-motion-active .kahani-pressable:active,
+html.reduce-motion-active .kahani-card.cursor-pointer:active {
+  transform: none !important;
+  opacity: 0.82 !important;
+}
+
+html.reduce-motion-active .animate-fadeIn,
+html.reduce-motion-active .screen-transition-enter,
+html.reduce-motion-active .kahani-stagger-card,
+html.reduce-motion-active .chat-bubble-enter,
+html.reduce-motion-active .chip-pop-active,
+html.reduce-motion-active .meter-big-flash,
+html.reduce-motion-active .coin-pill-pulse {
+  animation: simpleFadeOnly 140ms linear forwards !important;
+  animation-delay: 0ms !important;
+  transform: none !important;
+}
+
+html.reduce-motion-active .animate-flame-flicker,
+html.reduce-motion-active .typing-dot-bounce,
+html.reduce-motion-active .pull-refresh-cup-rock,
+html.reduce-motion-active .skeleton-shimmer::after {
+  animation: none !important;
+  transform: none !important;
+}
+
+html.reduce-motion-active .meter-delta-float {
+  animation: simpleFadeOnly 140ms linear forwards !important;
+  transform: none !important;
+}
+
+html.reduce-motion-active .switch-thumb-slide,
+html.reduce-motion-active .meter-bar-fill {
+  transition-duration: 120ms !important;
+}
+
+/* Safe area padding for notches and gesture bar */
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom, 8px), 8px);
+}
+.pt-safe {
+  padding-top: max(env(safe-area-inset-top, 8px), 8px);
+}
+.pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+.pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
