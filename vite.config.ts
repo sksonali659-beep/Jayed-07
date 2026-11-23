@@ -11,21 +11,41 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        manifestFilename: 'manifest.json',
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globIgnores: ['**/*.zip', '**/*.txt'],
+          globPatterns: ['index.html', 'offline.html', 'manifest.json', 'assets/*.{js,css}', '*.{ico,png,svg}'],
+          globIgnores: ['**/*.zip', '**/*.txt', 'avatars/**', 'posters/**', 'assets/aistudio/**'],
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//, /^\/__\/auth\//],
+          runtimeCaching: [
+            {
+              urlPattern: ({ url }) =>
+                url.pathname.startsWith('/api/') ||
+                url.pathname.startsWith('/.well-known/') ||
+                url.pathname.startsWith('/__/auth/'),
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern:
+                /^https:\/\/(firestore\.googleapis\.com|.*\.firebaseio\.com|identitytoolkit\.googleapis\.com|securetoken\.googleapis\.com|accounts\.google\.com|apis\.google\.com|.*\.firebaseapp\.com\/__\/auth\/|generativelanguage\.googleapis\.com)\/.*/i,
+              handler: 'NetworkOnly',
+            },
+          ],
         },
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
           name: 'Kahani AI',
           short_name: 'Kahani',
           description: 'Mobile-first AI character chat and interactive story app. Every story has a friend. Developed by Jayed.',
-          theme_color: '#0B0B0B',
-          background_color: '#0B0B0B',
-          display: 'standalone',
           start_url: '/',
           scope: '/',
+          display: 'standalone',
+          orientation: 'portrait',
+          background_color: '#0B0B0B',
+          theme_color: '#0B0B0B',
+          lang: 'en-IN',
+          categories: ['entertainment'],
           icons: [
             {
               src: '/pwa-192x192.png',

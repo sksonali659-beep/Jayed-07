@@ -83,6 +83,13 @@ import {
   triggerHaptic,
 } from './utils/microInteractions';
 import { setSoundMuted } from './soundEngine';
+import { PublicLegalSupportPage } from './components/PublicLegalSupportPage';
+import {
+  resolvePublicPageFromPath,
+  isKnownAppRoute,
+  computeAndroidBackStep,
+  PublicPageType,
+} from './utils/twaSupport';
 
 export default function App() {
   const isAutostart =
@@ -105,38 +112,41 @@ export default function App() {
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [popupDismissed, setPopupDismissed] = useState(false);
 
-  // Unknown route check (any non-root hash or path shows a friendly Page not found screen)
-  const checkIsUnknownRoute = () => {
-    if (typeof window === 'undefined') return false;
-    const hash = window.location.hash;
-    const pathname = window.location.pathname;
-    if (hash && hash !== '#' && hash !== '#/') return true;
-    if (pathname && pathname !== '/' && pathname !== '/index.html') return true;
-    return false;
+  // Public pages (/privacy, /terms, /support) open without login
+  const getCurrentPublicPage = (): PublicPageType | null => {
+    if (typeof window === 'undefined') return null;
+    return resolvePublicPageFromPath(window.location.pathname, window.location.hash);
   };
 
+  // Unknown route check (any unknown non-root hash or path shows a friendly Page not found screen)
+  const checkIsUnknownRoute = () => {
+    if (typeof window === 'undefined') return false;
+    return !isKnownAppRoute(window.location.pathname, window.location.hash);
+  };
+
+  const [publicPage, setPublicPage] = useState<PublicPageType | null>(() => getCurrentPublicPage());
   const [isUnknownRoute, setIsUnknownRoute] = useState<boolean>(() => checkIsUnknownRoute());
 
-  useEffect(() => {
-    const handleLocationChange = () => {
-      setIsUnknownRoute(checkIsUnknownRoute());
-    };
-    window.addEventListener('hashchange', handleLocationChange);
-    window.addEventListener('popstate', handleLocationChange);
-    return () => {
-      window.removeEventListener('hashchange', handleLocationChange);
-      window.removeEventListener('popstate', handleLocationChange);
-    };
+  const handleNavigatePublicPath = React.useCallback((path: string) => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', path);
+      window.scrollTo(0, 0);
+    }
+    setPublicPage(resolvePublicPageFromPath(path, ''));
+    setIsUnknownRoute(!isKnownAppRoute(path, ''));
   }, []);
 
   // Navigation states
-  const [showSplash, setShowSplash] = useState(() => !isAutostart && !checkIsUnknownRoute());
+  const [showSplash, setShowSplash] = useState(
+    () => !isAutostart && !checkIsUnknownRoute() && getCurrentPublicPage() === null
+  );
   const [onboardingStep, setOnboardingStep] = useState<'onboarding' | 'language' | 'profile' | 'done'>(() => {
     return profile.onboardingCompleted || isAutostart || checkIsUnknownRoute() ? 'done' : 'onboarding';
   });
 
   const [activeTab, setActiveTab] = useState<TabType>('home');
   const [activeChatCharacter, setActiveChatCharacter] = useState<Character | null>(null);
+  const previousTabsRef = React.useRef<TabType[]>([]);
 
   // Handle Google signInWithRedirect result when the page loads + listen to Remote Config ("config/app")
   useEffect(() => {
@@ -222,32 +232,6 @@ export default function App() {
     };
   }, [remoteConfig.subscriptionMode]);
 
-  // Requirement 7: Phone's back button or gesture goes back from the chat to the previous screen
-  // without losing the chat, then shows the bottom tabs again.
-  const openChatWithHistory = React.useCallback((char: Character) => {
-    setActiveChatCharacter(char);
-    if (typeof window !== 'undefined') {
-      if (!window.history.state?.kahaniChatOpen) {
-        window.history.pushState({ kahaniChatOpen: true, charId: char.id }, '');
-      }
-    }
-  }, []);
-
-  const closeChatFromUI = React.useCallback(() => {
-    setActiveChatCharacter(null);
-    if (typeof window !== 'undefined' && window.history.state?.kahaniChatOpen) {
-      window.history.back();
-    }
-  }, []);
-
-  useEffect(() => {
-    const handlePopState = () => {
-      setActiveChatCharacter(null);
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
-
   // Modals
   const [showLanguagePicker, setShowLanguagePicker] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
@@ -261,6 +245,120 @@ export default function App() {
   const [, setExploreFilterMood] = useState<MoodType | null>(null);
   const [isBatchGeneratingPortraits, setIsBatchGeneratingPortraits] = useState(false);
   const [blockedCharIds, setBlockedCharIds] = useState<string[]>(() => getBlockedCharacterIds());
+
+  const hasOpenModal =
+    showLanguagePicker ||
+    showAboutModal ||
+    showSettingsModal ||
+    showTermsModal ||
+    showPrivacyModal ||
+    showQuizModal ||
+    showFaqModal ||
+    showCreationWizard ||
+    Boolean(selectedProfileCharacter);
+
+  const navStateRef = React.useRef({
+    hasOpenModal,
+    hasActiveChat: Boolean(activeChatCharacter),
+    activeTab,
+  });
+  navStateRef.current = {
+    hasOpenModal,
+    hasActiveChat: Boolean(activeChatCharacter),
+    activeTab,
+  };
+
+  // Push a browser history state when a global modal opens so the Android back button closes it first
+  const prevHasOpenModalRef = React.useRef(false);
+  useEffect(() => {
+    if (hasOpenModal && !prevHasOpenModalRef.current && typeof window !== 'undefined') {
+      if (!window.history.state?.kahaniModalOpen) {
+        window.history.pushState({ kahaniNav: true, kahaniModalOpen: true }, '');
+      }
+    }
+    prevHasOpenModalRef.current = hasOpenModal;
+  }, [hasOpenModal]);
+
+  // Navigate between tabs while recording history so Android back button goes to previous screen and only exits from Home
+  const navigateToTab = React.useCallback((nextTab: TabType) => {
+    setActiveTab((currentTab) => {
+      if (currentTab === nextTab) return currentTab;
+      if (nextTab === 'home') {
+        previousTabsRef.current = [];
+      } else {
+        previousTabsRef.current = [...previousTabsRef.current, currentTab];
+        if (typeof window !== 'undefined') {
+          window.history.pushState({ kahaniNav: true, tab: nextTab }, '');
+        }
+      }
+      return nextTab;
+    });
+  }, []);
+
+  // Requirement 5 & 7: Android back button goes to the previous screen (modal -> chat -> previous tab -> Home) and only exits from Home
+  const openChatWithHistory = React.useCallback((char: Character) => {
+    setActiveChatCharacter(char);
+    if (typeof window !== 'undefined') {
+      if (!window.history.state?.kahaniChatOpen) {
+        window.history.pushState({ kahaniNav: true, kahaniChatOpen: true, charId: char.id }, '');
+      }
+    }
+  }, []);
+
+  const closeChatFromUI = React.useCallback(() => {
+    setActiveChatCharacter(null);
+    if (typeof window !== 'undefined' && window.history.state?.kahaniChatOpen) {
+      window.history.back();
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleLocationOrBack = () => {
+      const nextPublic = getCurrentPublicPage();
+      setPublicPage(nextPublic);
+      setIsUnknownRoute(checkIsUnknownRoute());
+      if (nextPublic !== null) {
+        return;
+      }
+
+      const step = computeAndroidBackStep({
+        hasOpenModal: navStateRef.current.hasOpenModal,
+        hasActiveChat: navStateRef.current.hasActiveChat,
+        activeTab: navStateRef.current.activeTab,
+        previousTabs: previousTabsRef.current,
+      });
+
+      if (step.action === 'close-modal') {
+        setShowLanguagePicker(false);
+        setShowAboutModal(false);
+        setShowSettingsModal(false);
+        setShowTermsModal(false);
+        setShowPrivacyModal(false);
+        setShowQuizModal(false);
+        setShowFaqModal(false);
+        setShowCreationWizard(false);
+        setSelectedProfileCharacter(null);
+        return;
+      }
+
+      if (step.action === 'close-chat') {
+        setActiveChatCharacter(null);
+        return;
+      }
+
+      if (step.action === 'navigate-tab') {
+        previousTabsRef.current = step.remainingTabs;
+        setActiveTab(step.targetTab);
+      }
+    };
+
+    window.addEventListener('hashchange', handleLocationOrBack);
+    window.addEventListener('popstate', handleLocationOrBack);
+    return () => {
+      window.removeEventListener('hashchange', handleLocationOrBack);
+      window.removeEventListener('popstate', handleLocationOrBack);
+    };
+  }, []);
 
   // Merge seed characters, user's own custom characters, and approved community characters
   const allCharacters = useMemo(() => {
@@ -507,6 +605,17 @@ export default function App() {
       }).catch(() => {});
     }
   };
+
+  // Requirement 3: PUBLIC PAGES (/privacy, /terms, /support) open without login
+  if (publicPage !== null) {
+    return (
+      <PublicLegalSupportPage
+        page={publicPage}
+        remoteConfig={remoteConfig}
+        onNavigate={handleNavigatePublicPath}
+      />
+    );
+  }
 
   // UNKNOWN ROUTE SCREEN: any unknown address shows a friendly "Page not found" screen with a button back to Home
   if (isUnknownRoute) {
@@ -791,14 +900,14 @@ export default function App() {
             onViewProfile={(char) => setSelectedProfileCharacter(char)}
             onToggleFavorite={handleToggleFavorite}
             onClaimDailyReward={handleClaimDailyReward}
-            onOpenProfile={() => setActiveTab('profile')}
-            onOpenExplore={() => setActiveTab('search')}
+            onOpenProfile={() => navigateToTab('profile')}
+            onOpenExplore={() => navigateToTab('search')}
             onOpenQuiz={() => {
               if (remoteConfig.features.games) {
                 setShowQuizModal(true);
               }
             }}
-            onOpenStreak={() => setActiveTab('streak')}
+            onOpenStreak={() => navigateToTab('streak')}
           />
         )}
 
@@ -814,7 +923,7 @@ export default function App() {
               if (remoteConfig.features.studio && !profile.isGuest) {
                 setShowCreationWizard(true);
               } else {
-                setActiveTab('profile');
+                navigateToTab('profile');
               }
             }}
           />
@@ -826,7 +935,7 @@ export default function App() {
             allCharacters={allCharacters}
             onOpenChat={(char) => openChatWithHistory(char)}
             onDeleteChat={handleDeleteConversation}
-            onExplore={() => setActiveTab('search')}
+            onExplore={() => navigateToTab('search')}
           />
         )}
 
@@ -842,7 +951,7 @@ export default function App() {
                 }).catch(() => {});
               }
             }}
-            onOpenStreak={() => setActiveTab('streak')}
+            onOpenStreak={() => navigateToTab('streak')}
             remoteConfig={remoteConfig}
             firebaseUser={firebaseUser}
             firestoreUser={firestoreUser}
@@ -859,7 +968,7 @@ export default function App() {
             onDeleteCharacter={handleDeleteCustomCharacter}
             onChatWithCharacter={(char) => openChatWithHistory(char)}
             userLanguage={profile.preferredLanguage}
-            onBack={() => setActiveTab('profile')}
+            onBack={() => navigateToTab('profile')}
           />
         )}
 
@@ -867,7 +976,7 @@ export default function App() {
           <DailyStreakView
             profile={profile}
             onUpdateProfile={handleUpdateProfile}
-            onBack={() => setActiveTab('home')}
+            onBack={() => navigateToTab('home')}
           />
         )}
 
@@ -885,7 +994,7 @@ export default function App() {
             onOpenFaq={() => setShowFaqModal(true)}
             onOpenStudio={() => {
               if (remoteConfig.features.studio) {
-                setActiveTab('studio');
+                navigateToTab('studio');
               }
             }}
             onOpenCreate={() => {
@@ -893,12 +1002,12 @@ export default function App() {
                 setShowCreationWizard(true);
               }
             }}
-            onOpenChats={() => setActiveTab('chats')}
+            onOpenChats={() => navigateToTab('chats')}
             onOpenTerms={() => setShowTermsModal(true)}
             onOpenPrivacy={() => setShowPrivacyModal(true)}
             onClearAllChats={handleClearAllChats}
             onClearAllData={handleClearAllData}
-            onBack={() => setActiveTab('home')}
+            onBack={() => navigateToTab('home')}
             firebaseUser={firebaseUser}
             firestoreUser={firestoreUser}
             remoteConfig={remoteConfig}
@@ -920,7 +1029,7 @@ export default function App() {
           onOpenLanguagePicker={() => setShowLanguagePicker(true)}
           onOpenPlans={() => {
             closeChatFromUI();
-            setActiveTab('store');
+            navigateToTab('store');
           }}
           remoteConfig={remoteConfig}
           isPremium={userHasActivePremium}
@@ -933,7 +1042,7 @@ export default function App() {
           activeTab={activeTab}
           onChangeTab={(tab) => {
             setExploreFilterMood(null);
-            setActiveTab(tab);
+            navigateToTab(tab);
           }}
           unreadChatsCount={Object.keys(conversations).length}
           features={remoteConfig.features}
@@ -981,6 +1090,7 @@ export default function App() {
       {showPrivacyModal && (
         <TermsPrivacyModal
           initialTab="privacy"
+          supportLink={remoteConfig.supportLink}
           onClose={() => setShowPrivacyModal(false)}
           onDataPurged={() => {
             setProfile(getStoredProfile());
@@ -993,6 +1103,7 @@ export default function App() {
       {showTermsModal && (
         <TermsPrivacyModal
           initialTab="terms"
+          supportLink={remoteConfig.supportLink}
           onClose={() => setShowTermsModal(false)}
           onDataPurged={() => {
             setProfile(getStoredProfile());

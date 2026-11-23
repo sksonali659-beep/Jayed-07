@@ -2264,14 +2264,10 @@ function getSimulatedTwoTruths(character: any, language = 'Bengali') {
   };
 }
 
-// Direct download route for the complete project source code ZIP archive
-app.get('/api/download-source-zip', (_req: Request, res: Response) => {
-  const zipFile = path.resolve(__dirname, 'kahani-ai-full-source.zip');
-  res.download(zipFile, 'kahani-ai-full-source.zip', (err) => {
-    if (err && !res.headersSent) {
-      res.status(404).json({ error: 'Source archive not found.' });
-    }
-  });
+// Requirement 4: Digital Asset Links route for Android Trusted Web Activity (TWA)
+app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/json');
+  res.status(200).send('[]');
 });
 
 // Vite middleware in dev or static files in production

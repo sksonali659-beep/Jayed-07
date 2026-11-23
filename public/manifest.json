@@ -3,11 +3,14 @@
   "name": "Kahani AI",
   "short_name": "Kahani",
   "description": "Mobile-first AI character chat and interactive story app. Every story has a friend. Developed by Jayed.",
-  "theme_color": "#0B0B0B",
-  "background_color": "#0B0B0B",
-  "display": "standalone",
   "start_url": "/",
   "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B0B0B",
+  "theme_color": "#0B0B0B",
+  "lang": "en-IN",
+  "categories": ["entertainment"],
   "icons": [
     {
       "src": "/pwa-192x192.png",

@@ -4,16 +4,22 @@ import { purgeAllUserData } from '../storage';
 
 interface TermsPrivacyModalProps {
   initialTab?: 'terms' | 'privacy';
+  supportLink?: string;
   onClose: () => void;
   onDataPurged: () => void;
 }
 
 export const TermsPrivacyModal: React.FC<TermsPrivacyModalProps> = ({
   initialTab = 'privacy',
+  supportLink,
   onClose,
   onDataPurged,
 }) => {
   const [activeTab, setActiveTab] = React.useState<'terms' | 'privacy'>(initialTab);
+  const supportEmail = (supportLink || 'mailto:support@kahaniai.app')
+    .replace(/^mailto:/i, '')
+    .split('?')[0]
+    .trim() || 'support@kahaniai.app';
 
   const handlePurge = () => {
     if (
@@ -105,6 +111,9 @@ export const TermsPrivacyModal: React.FC<TermsPrivacyModalProps> = ({
 
               <div>
                 <h4 className="font-bold text-white text-xs mb-1">2. Where Data Is Stored & Used</h4>
+                <p className="text-zinc-300 mb-1">
+                  Your chat text is processed by <strong>Google Gemini</strong> to create replies, and your chats are stored on your phone.
+                </p>
                 <p className="text-zinc-400">
                   All your data is saved <strong>directly on your own device</strong> (in browser LocalStorage). It is used solely to run the app features you interact with.
                 </p>
@@ -139,7 +148,7 @@ export const TermsPrivacyModal: React.FC<TermsPrivacyModalProps> = ({
                   For privacy queries or grievance redressal under Indian regulations, reach out to our team:
                 </p>
                 <div className="mt-1 flex items-center gap-2 text-teal-300 font-semibold text-xs">
-                  <Mail className="w-3.5 h-3.5" /> support@kahani-ai.in • Grievance Officer: Jayed (West Bengal, India)
+                  <Mail className="w-3.5 h-3.5" /> {supportEmail} • Grievance Officer: Jayed (West Bengal, India)
                 </div>
               </div>
             </div>

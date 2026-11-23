@@ -963,28 +963,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
 
-          {/* Complete Project Source Code ZIP Download */}
-          <div
-            className="p-3.5 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-between gap-3"
-            data-testid="settings-download-source-zip-card"
-          >
-            <div>
-              <div className="font-semibold text-amber-300 text-sm">Project Source Code (.zip)</div>
-              <div className="text-zinc-400 mt-0.5 text-[11px]">
-                All 107 project files, source code, configs, rules & assets in 1 ZIP
-              </div>
-            </div>
-            <a
-              href="/api/download-source-zip"
-              download="kahani-ai-full-source.zip"
-              data-testid="download-source-zip-btn"
-              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-semibold text-xs transition flex items-center gap-1.5 active:scale-95 cursor-pointer shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download .zip</span>
-            </a>
-          </div>
-
           {/* Clear Chat History */}
           <div className="p-3.5 rounded-2xl bg-rose-950/20 border border-rose-900/40 space-y-2.5">
             <div className="flex items-center justify-between">
