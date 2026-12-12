@@ -54,6 +54,7 @@ import {
   triggerHaptic,
 } from '../utils/microInteractions';
 import { setSoundMuted } from '../soundEngine';
+import { APP_VERSION_LABEL } from '../version';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -89,6 +90,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   conversations = {},
   onUpdateProfile,
   onOpenLanguagePicker,
+  onOpenAbout,
   onOpenSettings,
   onOpenFaq,
   onOpenStudio,
@@ -769,6 +771,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </>
             )}
 
+            {/* About row under Settings showing Version X.Y.Z (build N) */}
+            <button
+              type="button"
+              data-testid="profile-settings-about-row"
+              onClick={() => {
+                if (onOpenAbout) onOpenAbout();
+              }}
+              className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-zinc-800/40 transition active:bg-zinc-800/60 text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-[12px] bg-zinc-800 flex items-center justify-center text-zinc-300">
+                  <Sparkles className="w-4 h-4 text-[#E5173F]" />
+                </div>
+                <div>
+                  <div className="type-sm font-semibold text-white">About</div>
+                  <div
+                    data-testid="profile-about-version-label"
+                    className="type-xs text-zinc-400 font-mono"
+                  >
+                    {APP_VERSION_LABEL}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-zinc-500" />
+            </button>
+
             {/* 12. Log out */}
             <button
               onClick={() => setShowLogoutConfirm(true)}
@@ -794,7 +822,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             Made with love in West Bengal, India by Jayed
           </p>
           <div className="flex items-center justify-center gap-2 flex-wrap type-xs text-zinc-500">
-            <span>v2.4.0</span>
+            <span data-testid="profile-footer-version-label">{APP_VERSION_LABEL}</span>
             <span>•</span>
             <span className="font-mono">{profile.userId || 'KHN-7A89F2'}</span>
             <span>•</span>

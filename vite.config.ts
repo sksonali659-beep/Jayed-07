@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { SW_CACHE_PREFIX } from './src/version';
 
 export default defineConfig(() => {
   return {
@@ -10,20 +11,32 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         manifestFilename: 'manifest.json',
+        includeManifestIcons: false,
         workbox: {
+          cacheId: SW_CACHE_PREFIX,
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['index.html', 'offline.html', 'manifest.json', 'assets/*.{js,css}', '*.{ico,png,svg}'],
-          globIgnores: ['**/*.zip', '**/*.txt', 'avatars/**', 'posters/**', 'assets/aistudio/**'],
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//, /^\/__\/auth\//],
+          globPatterns: ['offline.html', 'assets/*.{js,css}'],
+          globIgnores: ['**/*.zip', '**/*.txt', 'avatars/**', 'posters/**', 'assets/aistudio/**', 'manifest.json'],
+          manifestTransforms: [
+            (manifestEntries) => {
+              const manifest = manifestEntries.filter(
+                (entry) => entry.url !== 'manifest.json' && entry.url !== 'index.html'
+              );
+              return { manifest };
+            },
+          ],
+          navigateFallback: null,
           runtimeCaching: [
             {
               urlPattern: ({ url }) =>
                 url.pathname.startsWith('/api/') ||
                 url.pathname.startsWith('/.well-known/') ||
-                url.pathname.startsWith('/__/auth/'),
+                url.pathname.startsWith('/__/auth/') ||
+                url.pathname.includes('/config/app') ||
+                url.search.includes('config/app'),
               handler: 'NetworkOnly',
             },
             {
@@ -31,45 +44,45 @@ export default defineConfig(() => {
                 /^https:\/\/(firestore\.googleapis\.com|.*\.firebaseio\.com|identitytoolkit\.googleapis\.com|securetoken\.googleapis\.com|accounts\.google\.com|apis\.google\.com|.*\.firebaseapp\.com\/__\/auth\/|generativelanguage\.googleapis\.com)\/.*/i,
               handler: 'NetworkOnly',
             },
+            {
+              urlPattern: ({ request, url }) =>
+                (request.mode === 'navigate' ||
+                  url.pathname === '/' ||
+                  url.pathname === '/index.html') &&
+                !url.pathname.startsWith('/api/') &&
+                !url.pathname.startsWith('/.well-known/') &&
+                !url.pathname.startsWith('/__/auth/'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: `${SW_CACHE_PREFIX}-main-page`,
+                networkTimeoutSeconds: 5,
+              },
+            },
+            {
+              urlPattern: ({ url }) =>
+                url.pathname === '/manifest.json' || url.pathname === '/manifest.webmanifest',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: `${SW_CACHE_PREFIX}-manifest`,
+                networkTimeoutSeconds: 5,
+              },
+            },
+            {
+              urlPattern: ({ url }) => url.pathname.startsWith('/assets/'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: `${SW_CACHE_PREFIX}-static-assets`,
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 30 * 24 * 60 * 60,
+                },
+              },
+            },
           ],
         },
-        manifest: {
-          id: '/',
-          name: 'Kahani AI',
-          short_name: 'Kahani',
-          description: 'Mobile-first AI character chat and interactive story app. Every story has a friend. Developed by Jayed.',
-          start_url: '/',
-          scope: '/',
-          display: 'standalone',
-          orientation: 'portrait',
-          background_color: '#0B0B0B',
-          theme_color: '#0B0B0B',
-          lang: 'en-IN',
-          categories: ['entertainment'],
-          icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
+        manifest: false,
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
     ],

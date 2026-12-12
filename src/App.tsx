@@ -90,6 +90,10 @@ import {
   computeAndroidBackStep,
   PublicPageType,
 } from './utils/twaSupport';
+import {
+  startServiceWorkerUpdateLoop,
+  getUpdateToastCopy,
+} from './utils/appUpdate';
 
 export default function App() {
   const isAutostart =
@@ -147,6 +151,18 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabType>('home');
   const [activeChatCharacter, setActiveChatCharacter] = useState<Character | null>(null);
   const previousTabsRef = React.useRef<TabType[]>([]);
+
+  // Service worker update toast state (never reloads by itself while user is typing or reading a reply)
+  const [swUpdateTrigger, setSwUpdateTrigger] = useState<(() => void) | null>(null);
+
+  useEffect(() => {
+    const stopUpdateLoop = startServiceWorkerUpdateLoop((triggerActivate) => {
+      setSwUpdateTrigger(() => triggerActivate);
+    });
+    return () => {
+      stopUpdateLoop();
+    };
+  }, []);
 
   // Handle Google signInWithRedirect result when the page loads + listen to Remote Config ("config/app")
   useEffect(() => {
@@ -896,6 +912,8 @@ export default function App() {
             characters={allCharacters}
             favorites={favorites}
             conversations={conversations}
+            updateNotice={remoteConfig.update}
+            userId={firebaseUser?.uid || profile.userId || 'guest'}
             onSelectCharacter={(char) => openChatWithHistory(char)}
             onViewProfile={(char) => setSelectedProfileCharacter(char)}
             onToggleFavorite={handleToggleFavorite}
@@ -1075,6 +1093,7 @@ export default function App() {
           onClearAllData={handleClearAllData}
           onClose={() => setShowSettingsModal(false)}
           onOpenLanguagePicker={() => setShowLanguagePicker(true)}
+          onOpenAbout={() => setShowAboutModal(true)}
           onOpenPrivacy={() => setShowPrivacyModal(true)}
           onOpenTerms={() => setShowTermsModal(true)}
           onOpenFaq={() => setShowFaqModal(true)}
@@ -1144,6 +1163,36 @@ export default function App() {
           }}
           onClose={() => setShowCreationWizard(false)}
         />
+      )}
+
+      {/* Requirement 2: Non-blocking bottom update toast in user's language (never auto-reloads) */}
+      {swUpdateTrigger && (
+        <div
+          data-testid="sw-update-toast"
+          style={{
+            bottom: showBottomTabs
+              ? 'calc(4.75rem + env(safe-area-inset-bottom, 0px))'
+              : 'calc(4.25rem + env(safe-area-inset-bottom, 0px))',
+          }}
+          className="fixed left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-md px-3.5 py-2.5 rounded-[14px] bg-[#1F2126]/95 backdrop-blur-md border border-[#E5173F]/50 shadow-2xl flex items-center justify-between gap-3 pointer-events-auto"
+        >
+          <span
+            data-testid="sw-update-toast-message"
+            className="text-xs font-medium text-zinc-100 leading-snug"
+          >
+            {getUpdateToastCopy(profile.preferredLanguage).message}
+          </span>
+          <button
+            type="button"
+            data-testid="sw-update-toast-btn"
+            onClick={() => {
+              swUpdateTrigger();
+            }}
+            className="px-3 py-1.5 rounded-[10px] bg-[#E5173F] hover:bg-[#c81235] text-white font-bold text-xs shrink-0 transition active:scale-95 cursor-pointer"
+          >
+            {getUpdateToastCopy(profile.preferredLanguage).buttonText}
+          </button>
+        </div>
       )}
     </div>
   );

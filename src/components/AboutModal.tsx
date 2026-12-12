@@ -1,5 +1,6 @@
 import React from 'react';
-import { X, Sparkles, Heart, Shield, Award, BookOpen, Infinity as InfinityIcon } from 'lucide-react';
+import { X, Sparkles, Shield, Award, Infinity as InfinityIcon } from 'lucide-react';
+import { APP_VERSION_LABEL } from '../version';
 
 interface AboutModalProps {
   onClose: () => void;
@@ -20,6 +21,12 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
             <div>
               <h3 className="text-base font-bold font-brand-serif text-white">About Kahani AI</h3>
               <p className="text-[11px] text-[#E5173F] font-medium">Every story has a friend</p>
+              <p
+                data-testid="about-version-label"
+                className="text-[11px] text-zinc-400 font-mono mt-0.5"
+              >
+                {APP_VERSION_LABEL}
+              </p>
             </div>
           </div>
           <button
@@ -92,7 +99,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
             Developed by Jayed
           </p>
           <p className="text-[10px] text-zinc-500">
-            Kahani AI • Mobile PWA Edition • Asia/Kolkata (IST)
+            Kahani AI • {APP_VERSION_LABEL} • Asia/Kolkata (IST)
           </p>
         </div>
 

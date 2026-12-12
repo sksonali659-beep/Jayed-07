@@ -36,6 +36,11 @@ import {
   stripControlChars,
   isSafeImageSource,
 } from './utils/security';
+import { APP_VERSION } from './version';
+import {
+  RemoteUpdateNoticeConfig,
+  DEFAULT_REMOTE_UPDATE_NOTICE,
+} from './utils/appUpdate';
 
 // Exact Firebase web config provided by the user
 export const firebaseConfig = {
@@ -425,6 +430,7 @@ export interface RemoteAppConfig {
   plans: SubscriptionPlanOption[];
   money: RemoteMoneyConfig;
   features: RemoteFeatureSwitches;
+  update: RemoteUpdateNoticeConfig;
 }
 
 export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlanOption[] = [
@@ -462,7 +468,7 @@ export const DEFAULT_REMOTE_CONFIG: RemoteAppConfig = {
   subscriptionMode: false,
   maintenanceMode: false,
   maintenanceMessage: 'We will be back soon',
-  minAppVersion: '2.4.0',
+  minAppVersion: APP_VERSION,
   minAppVersionMessage: '',
   geminiModel: 'gemini-3.8-flash',
   announcementBannerEnabled: false,
@@ -505,6 +511,7 @@ export const DEFAULT_REMOTE_CONFIG: RemoteAppConfig = {
     store: true,
     games: true,
   },
+  update: { ...DEFAULT_REMOTE_UPDATE_NOTICE },
 };
 
 export const DEFAULT_REMOTE_APP_CONFIG: RemoteAppConfig = DEFAULT_REMOTE_CONFIG;
@@ -533,6 +540,7 @@ export function normalizeRemoteAppConfig(raw?: Record<string, any> | null): Remo
         plans: defaultPlansCopy.map((p) => ({ ...p, features: [...p.features] })),
       },
       features: { ...DEFAULT_REMOTE_CONFIG.features },
+      update: { ...DEFAULT_REMOTE_UPDATE_NOTICE },
     };
   }
 
@@ -775,6 +783,31 @@ export function normalizeRemoteAppConfig(raw?: Record<string, any> | null): Remo
     }
   }
 
+  const rawUpdate = raw.update && typeof raw.update === 'object' ? raw.update : {};
+  const update: RemoteUpdateNoticeConfig = {
+    enabled: typeof rawUpdate.enabled === 'boolean' ? rawUpdate.enabled : false,
+    messageId:
+      typeof rawUpdate.messageId === 'string'
+        ? stripControlChars(rawUpdate.messageId).trim().slice(0, 120)
+        : '',
+    title:
+      typeof rawUpdate.title === 'string'
+        ? stripControlChars(rawUpdate.title).trim().slice(0, 140)
+        : '',
+    message:
+      typeof rawUpdate.message === 'string'
+        ? stripControlChars(rawUpdate.message).trim().slice(0, 500)
+        : '',
+    buttonText:
+      typeof rawUpdate.buttonText === 'string' && rawUpdate.buttonText.trim()
+        ? stripControlChars(rawUpdate.buttonText).trim().slice(0, 60)
+        : 'Update',
+    url:
+      typeof rawUpdate.url === 'string'
+        ? stripControlChars(rawUpdate.url).trim().slice(0, 500)
+        : '',
+  };
+
   return {
     subscriptionMode: subMode,
     maintenanceMode: maintMode,
@@ -808,6 +841,7 @@ export function normalizeRemoteAppConfig(raw?: Record<string, any> | null): Remo
       plans: plans.map((p) => ({ ...p, features: [...p.features] })),
     },
     features,
+    update,
   };
 }
 

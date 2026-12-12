@@ -29,6 +29,8 @@ import {
   Coffee,
   Clapperboard,
   Cpu,
+  X,
+  ExternalLink,
 } from 'lucide-react';
 import { KahaniCoinIcon, StreakFlameIcon, getCleanShortTitle } from './DesignIcons';
 import { getHomeGreetingData, getUiCopy } from '../utils/microcopy';
@@ -38,12 +40,20 @@ import {
   setSharedPosterOrigin,
   triggerHaptic,
 } from '../utils/microInteractions';
+import {
+  RemoteUpdateNoticeConfig,
+  shouldShowConfigUpdateNotice,
+  dismissUpdateNoticeMessageId,
+  isValidHttpsUpdateUrl,
+} from '../utils/appUpdate';
 
 interface HomeViewProps {
   profile: UserProfile;
   characters: Character[];
   favorites: string[];
   conversations?: Record<string, Conversation>;
+  updateNotice?: RemoteUpdateNoticeConfig;
+  userId?: string;
   onSelectCharacter: (char: Character) => void;
   onViewProfile?: (char: Character) => void;
   onToggleFavorite: (id: string, e: React.MouseEvent) => void;
@@ -562,6 +572,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   profile,
   characters,
   conversations = {},
+  updateNotice,
+  userId,
   onSelectCharacter,
   onOpenProfile,
   onOpenStreak,
@@ -571,6 +583,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [tipSeed, setTipSeed] = useState<number>(() => new Date().getHours() + new Date().getDate());
   const [staggerEpoch, setStaggerEpoch] = useState<number>(0);
   const [seeAllSection, setSeeAllSection] = useState<HomeSectionGroup | null>(null);
+  const [dismissedNoticeTick, setDismissedNoticeTick] = useState<number>(0);
+
+  const effectiveUserId = userId || profile.userId || 'guest';
+  const showUpdateNoticeCard = useMemo(
+    () => shouldShowConfigUpdateNotice(updateNotice, effectiveUserId),
+    [updateNotice, effectiveUserId, dismissedNoticeTick]
+  );
 
   // Pull-down to refresh state
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -1109,6 +1128,67 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       {/* Pull-down to refresh custom small animation */}
       <PullToRefreshIndicator pullDistance={pullDistance} isRefreshing={isRefreshingRows} />
+
+      {/* Requirement 4: Dismissible non-blocking update notice card from config/app.update */}
+      {showUpdateNoticeCard && updateNotice && (
+        <div className="px-4 pt-1" data-testid="home-config-update-card">
+          <div className="kahani-card p-4 border-[#E5173F]/40 bg-[#1F2126] space-y-2.5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                {updateNotice.title && (
+                  <h3
+                    data-testid="home-config-update-title"
+                    className="font-brand-serif type-sm font-bold text-white leading-snug"
+                  >
+                    {updateNotice.title}
+                  </h3>
+                )}
+                {updateNotice.message && (
+                  <p
+                    data-testid="home-config-update-message"
+                    className="type-xs text-zinc-300 leading-relaxed whitespace-pre-wrap"
+                  >
+                    {updateNotice.message}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                data-testid="home-config-update-dismiss-btn"
+                onClick={() => {
+                  const effectiveId =
+                    (updateNotice.messageId || '').trim() ||
+                    `${(updateNotice.title || '').trim()}_${(updateNotice.message || '').trim()}`.slice(
+                      0,
+                      80
+                    );
+                  dismissUpdateNoticeMessageId(effectiveId, effectiveUserId);
+                  setDismissedNoticeTick((prev) => prev + 1);
+                }}
+                className="p-1.5 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.12] text-zinc-400 hover:text-white transition shrink-0 cursor-pointer"
+                aria-label="Dismiss update notice"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {isValidHttpsUpdateUrl(updateNotice.url) && (
+              <div className="pt-1">
+                <a
+                  href={updateNotice.url.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="home-config-update-action-btn"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[12px] bg-[#E5173F] hover:bg-[#c81235] text-white font-bold type-xs transition active:scale-95 shadow-sm"
+                >
+                  <span>{updateNotice.buttonText || 'Update'}</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 2. DYNAMIC TIME, DAY, MONSOON, FESTIVAL & TIP OF THE DAY CARD */}
       <div className="px-4 pt-1" data-testid="home-greeting-banner">

@@ -40,6 +40,7 @@ import {
   triggerHaptic,
 } from '../utils/microInteractions';
 import { setSoundMuted } from '../soundEngine';
+import { APP_VERSION_LABEL } from '../version';
 
 interface SettingsModalProps {
   profile: UserProfile;
@@ -50,6 +51,7 @@ interface SettingsModalProps {
   onClearAllData?: () => void;
   onClose: () => void;
   onOpenLanguagePicker: () => void;
+  onOpenAbout?: () => void;
   onOpenPrivacy?: () => void;
   onOpenTerms?: () => void;
   onOpenFaq?: () => void;
@@ -65,6 +67,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClearAllData,
   onClose,
   onOpenLanguagePicker,
+  onOpenAbout,
   onOpenPrivacy,
   onOpenTerms,
   onOpenFaq,
@@ -1082,6 +1085,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span>Frequently Asked Questions (FAQ)</span>
             </button>
           )}
+          {/* About Row showing Version X.Y.Z (build N) */}
+          <div
+            data-testid="settings-about-row"
+            onClick={() => {
+              if (onOpenAbout) {
+                onClose();
+                onOpenAbout();
+              }
+            }}
+            className={`p-3.5 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-between ${
+              onOpenAbout ? 'hover:border-zinc-700 cursor-pointer transition' : ''
+            }`}
+          >
+            <div>
+              <div className="font-semibold text-zinc-200 text-sm">About</div>
+              <div
+                data-testid="settings-about-version-label"
+                className="text-zinc-400 mt-0.5 font-mono text-[11px]"
+              >
+                {APP_VERSION_LABEL}
+              </div>
+            </div>
+            {onOpenAbout && (
+              <span className="px-2.5 py-1 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 font-semibold text-[11px]">
+                View
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Settings Footer with Credit */}
@@ -1100,7 +1131,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             Developed by Jayed
           </p>
           <p className="text-[10px] text-zinc-500">
-            Kahani AI • Version 1.0.0 (PWA) • Asia/Kolkata (IST)
+            Kahani AI • {APP_VERSION_LABEL} • Asia/Kolkata (IST)
           </p>
         </div>
 
