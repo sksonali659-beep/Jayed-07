@@ -32,20 +32,17 @@ export default defineConfig(() => {
           runtimeCaching: [
             {
               urlPattern: ({ url }) =>
-                url.pathname.startsWith('/api/') ||
-                url.pathname.startsWith('/.well-known/') ||
-                url.pathname.startsWith('/__/auth/') ||
-                url.pathname.includes('/config/app') ||
-                url.search.includes('config/app'),
-              handler: 'NetworkOnly',
-            },
-            {
-              urlPattern:
-                /^https:\/\/(firestore\.googleapis\.com|.*\.firebaseio\.com|identitytoolkit\.googleapis\.com|securetoken\.googleapis\.com|accounts\.google\.com|apis\.google\.com|.*\.firebaseapp\.com\/__\/auth\/|generativelanguage\.googleapis\.com)\/.*/i,
+                url.origin === self.location.origin &&
+                (url.pathname.startsWith('/api/') ||
+                  url.pathname.startsWith('/.well-known/') ||
+                  url.pathname.startsWith('/__/auth/') ||
+                  url.pathname.includes('/config/app') ||
+                  url.search.includes('config/app')),
               handler: 'NetworkOnly',
             },
             {
               urlPattern: ({ request, url }) =>
+                url.origin === self.location.origin &&
                 (request.mode === 'navigate' ||
                   url.pathname === '/' ||
                   url.pathname === '/index.html') &&
@@ -60,7 +57,8 @@ export default defineConfig(() => {
             },
             {
               urlPattern: ({ url }) =>
-                url.pathname === '/manifest.json' || url.pathname === '/manifest.webmanifest',
+                url.origin === self.location.origin &&
+                (url.pathname === '/manifest.json' || url.pathname === '/manifest.webmanifest'),
               handler: 'NetworkFirst',
               options: {
                 cacheName: `${SW_CACHE_PREFIX}-manifest`,
@@ -68,7 +66,8 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: ({ url }) => url.pathname.startsWith('/assets/'),
+              urlPattern: ({ url }) =>
+                url.origin === self.location.origin && url.pathname.startsWith('/assets/'),
               handler: 'CacheFirst',
               options: {
                 cacheName: `${SW_CACHE_PREFIX}-static-assets`,

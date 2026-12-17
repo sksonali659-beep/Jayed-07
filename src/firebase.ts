@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
   doc,
   getDoc,
   getDocFromServer,
@@ -52,9 +53,22 @@ export const firebaseConfig = {
   appId: '1:1096478993922:web:48f2b017fde2c91760011b',
 };
 
-// Initialize Firebase
+// Initialize Firebase (force long-polling in browsers to avoid WebChannel buffering proxy 10s timeouts)
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+function createFirestoreDb() {
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    try {
+      return initializeFirestore(app, {
+        experimentalForceLongPolling: true,
+        ignoreUndefinedProperties: true,
+      });
+    } catch {
+      return getFirestore(app);
+    }
+  }
+  return getFirestore(app);
+}
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 
 export enum OperationType {
@@ -156,6 +170,9 @@ export function getFriendlyPaymentError(error: unknown): string {
  * Validates connection to Firestore on boot.
  */
 export async function testFirestoreConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'config', 'app'));
   } catch {
