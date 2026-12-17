@@ -43,7 +43,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const FIREBASE_PROJECT_ID = 'kahani-ai-77';
 
 // Requirement 7: Security headers that do not break the AI Studio preview (no frame-ancestors)
