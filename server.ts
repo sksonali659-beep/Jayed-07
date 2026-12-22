@@ -15,9 +15,18 @@ import {
   buildChatSystemPrompt,
   buildChatModelConfig,
   buildStorySummary,
+  CHAT_FAST_MODEL_CANDIDATES,
   DEFAULT_CHAT_MODEL,
+  STUDIO_BIG_MODEL,
   CHAT_TEMPERATURE,
 } from './src/utils/chatPayloadBuilder';
+import {
+  CHAT_TIMEOUT_MS,
+  SERVER_CACHE_TTL_MS,
+  StreamDelimiterSplitter,
+  parseStreamMetaJson,
+  userRequestedLongReply,
+} from './src/utils/chatSpeedUtils';
 import {
   resolveCharacterNames,
   parseMessageToCleanParts,
@@ -162,8 +171,42 @@ function decodeBase64UrlJson(segment: string): any | null {
   }
 }
 
+// 5-minute cache of verified Firebase ID tokens (keyed by SHA-256 hash so raw tokens are never stored)
+const verifiedTokenCache = new Map<string, { uid: string; expiresAt: number }>();
+const MAX_VERIFIED_TOKEN_CACHE = 500;
+
+function getTokenCacheKey(idToken: string): string {
+  return crypto.createHash('sha256').update(idToken).digest('hex');
+}
+
+function readVerifiedTokenCache(tokenKey: string): string | null {
+  const entry = verifiedTokenCache.get(tokenKey);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    verifiedTokenCache.delete(tokenKey);
+    return null;
+  }
+  return entry.uid;
+}
+
+function writeVerifiedTokenCache(tokenKey: string, uid: string, tokenExpSec: number): void {
+  const now = Date.now();
+  const expiresAt = Math.min(now + SERVER_CACHE_TTL_MS, (tokenExpSec - 10) * 1000);
+  if (expiresAt <= now) return;
+  if (verifiedTokenCache.size >= MAX_VERIFIED_TOKEN_CACHE) {
+    const oldestKey = verifiedTokenCache.keys().next().value;
+    if (oldestKey) verifiedTokenCache.delete(oldestKey);
+  }
+  verifiedTokenCache.set(tokenKey, { uid, expiresAt });
+}
+
 async function verifyFirebaseIdToken(idToken: string): Promise<string | null> {
-  const parts = (idToken || '').trim().split('.');
+  const trimmed = (idToken || '').trim();
+  const tokenKey = getTokenCacheKey(trimmed);
+  const cachedUid = readVerifiedTokenCache(tokenKey);
+  if (cachedUid) return cachedUid;
+
+  const parts = trimmed.split('.');
   if (parts.length !== 3) return null;
   const [headerB64, payloadB64, sigB64] = parts;
   const header = decodeBase64UrlJson(headerB64);
@@ -194,7 +237,9 @@ async function verifyFirebaseIdToken(idToken: string): Promise<string | null> {
     verifier.end();
     const sigBuf = Buffer.from(sigB64.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
     if (verifier.verify(certPem, sigBuf)) {
-      return payload.sub.trim();
+      const uid = payload.sub.trim();
+      writeVerifiedTokenCache(tokenKey, uid, payload.exp);
+      return uid;
     }
   } catch {
     return null;
@@ -290,6 +335,7 @@ async function requireAiEndpointSecurity(req: Request, res: Response, next: Next
 
 const AI_PROTECTED_PATHS = [
   '/api/chat',
+  '/api/chat/summary',
   '/api/ai/test',
   '/api/models/image-models',
   '/api/models/test-image-model',
@@ -395,20 +441,101 @@ app.get('/api/ai/status', (_req: Request, res: Response) => {
   res.json(serverAIDiagnostics);
 });
 
-const CHAT_MODEL_CANDIDATES = [
-  DEFAULT_CHAT_MODEL, // 'gemini-3.8-flash'
-  'gemini-3.7-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite-preview',
-  'gemini-3.1-flash-lite',
-  'gemini-3-flash-preview',
-  'gemini-flash-lite-latest',
-  'gemini-flash-latest',
-];
+// 5-minute server-side config/app cache (stale-while-revalidate; never blocks chat hot path)
+interface CachedServerConfig {
+  geminiModel?: string;
+  fallbackModels: string[];
+  expiresAt: number;
+}
+let cachedServerConfig: CachedServerConfig = {
+  geminiModel: DEFAULT_CHAT_MODEL,
+  fallbackModels: [...CHAT_FAST_MODEL_CANDIDATES],
+  expiresAt: 0,
+};
+let isRefreshingServerConfig = false;
+
+function refreshServerConfigInBackground(): void {
+  if (isRefreshingServerConfig) return;
+  isRefreshingServerConfig = true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  fetch(
+    `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/config/app`,
+    { signal: controller.signal }
+  )
+    .then(async (resp) => {
+      if (!resp.ok) return;
+      const doc: any = await resp.json().catch(() => null);
+      const fields = doc?.fields || {};
+      const geminiModel =
+        typeof fields?.geminiModel?.stringValue === 'string' && fields.geminiModel.stringValue.trim()
+          ? fields.geminiModel.stringValue.trim()
+          : DEFAULT_CHAT_MODEL;
+      const rawFallbacks = fields?.fallbackModels?.arrayValue?.values;
+      const fallbackModels = Array.isArray(rawFallbacks)
+        ? rawFallbacks
+            .map((v: any) => (typeof v?.stringValue === 'string' ? v.stringValue.trim() : ''))
+            .filter(Boolean)
+        : [];
+      cachedServerConfig = {
+        geminiModel,
+        fallbackModels: fallbackModels.length > 0 ? fallbackModels : [...CHAT_FAST_MODEL_CANDIDATES],
+        expiresAt: Date.now() + SERVER_CACHE_TTL_MS,
+      };
+    })
+    .catch(() => {
+      // Keep stale cache on network error; retry later
+      cachedServerConfig.expiresAt = Date.now() + 30_000;
+    })
+    .finally(() => {
+      clearTimeout(timer);
+      isRefreshingServerConfig = false;
+    });
+}
+
+function getCachedServerConfigNonBlocking(): CachedServerConfig {
+  if (Date.now() >= cachedServerConfig.expiresAt) {
+    refreshServerConfigInBackground();
+  }
+  return cachedServerConfig;
+}
+
+const CHAT_MODEL_CANDIDATES = [...CHAT_FAST_MODEL_CANDIDATES];
 
 let preferredWorkingModel: string | null = null;
+
+function buildOrderedChatModelCandidates(requestedModel?: string): string[] {
+  const cfg = getCachedServerConfigNonBlocking();
+  const cfgFallbacks = Array.isArray(cfg.fallbackModels) ? cfg.fallbackModels : [];
+  const mergedBase = [
+    ...(requestedModel ? [requestedModel] : []),
+    ...(cfg.geminiModel ? [cfg.geminiModel] : []),
+    ...cfgFallbacks,
+    ...CHAT_MODEL_CANDIDATES,
+  ];
+  const uniqueBase = Array.from(new Set(mergedBase.filter(Boolean)));
+  if (preferredWorkingModel && !requestedModel) {
+    return [preferredWorkingModel, ...uniqueBase.filter((m) => m !== preferredWorkingModel)];
+  }
+  return uniqueBase;
+}
+
+function adaptConfigForModel(candidateModel: string, baseConfig: Record<string, any>): Record<string, any> {
+  const configForModel = { ...baseConfig };
+  if (candidateModel.startsWith('gemini-3.8')) {
+    configForModel.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    return configForModel;
+  }
+  const supportsMinimalThinking =
+    candidateModel.startsWith('gemini-3.5-flash-lite') ||
+    candidateModel.startsWith('gemini-helium') ||
+    candidateModel.startsWith('gemini-3.1-flash-lite') ||
+    candidateModel === 'gemini-3-flash-preview';
+  if (!supportsMinimalThinking && 'thinkingConfig' in configForModel) {
+    delete configForModel.thinkingConfig;
+  }
+  return configForModel;
+}
 
 async function generateContentWithModelFallback(
   client: GoogleGenAI,
@@ -418,31 +545,15 @@ async function generateContentWithModelFallback(
 ): Promise<{ response: any; modelUsed: string }> {
   let lastError: any = null;
   let lastModelTried = requestedModel || DEFAULT_CHAT_MODEL;
-
-  const baseCandidates = requestedModel
-    ? [requestedModel, ...CHAT_MODEL_CANDIDATES.filter((m) => m !== requestedModel)]
-    : CHAT_MODEL_CANDIDATES;
-
-  const orderedCandidates =
-    preferredWorkingModel && !requestedModel
-      ? [
-          preferredWorkingModel,
-          ...baseCandidates.filter((m) => m !== preferredWorkingModel),
-        ]
-      : baseCandidates;
+  const orderedCandidates = buildOrderedChatModelCandidates(requestedModel);
 
   for (const candidateModel of orderedCandidates) {
     lastModelTried = candidateModel;
-    const isGemini38Or3 =
-      candidateModel.startsWith('gemini-3.8') || candidateModel === 'gemini-3-flash-preview';
-    const configForModel = { ...baseConfig };
-    if (!isGemini38Or3 && 'thinkingConfig' in configForModel) {
-      delete configForModel.thinkingConfig;
-    }
+    const configForModel = adaptConfigForModel(candidateModel, baseConfig);
 
     try {
       const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`Model ${candidateModel} timed out after 20s`)), 20000)
+        setTimeout(() => reject(new Error(`Model ${candidateModel} timed out`)), CHAT_TIMEOUT_MS)
       );
 
       const response: any = await Promise.race([
@@ -474,7 +585,6 @@ async function generateContentWithModelFallback(
         err.modelUsed = candidateModel;
         throw err;
       }
-      // Try next Gemini model in orderedCandidates
     }
   }
 
@@ -483,6 +593,77 @@ async function generateContentWithModelFallback(
     throw lastError;
   }
   throw new Error('All Gemini models failed to respond');
+}
+
+async function generateContentStreamWithModelFallback(
+  client: GoogleGenAI,
+  contents: any,
+  baseConfig: Record<string, any>,
+  requestedModel: string | undefined,
+  onTextChunk: (delta: string) => void
+): Promise<{ fullText: string; modelUsed: string }> {
+  let lastError: any = null;
+  let lastModelTried = requestedModel || DEFAULT_CHAT_MODEL;
+  const orderedCandidates = buildOrderedChatModelCandidates(requestedModel);
+
+  for (const candidateModel of orderedCandidates) {
+    lastModelTried = candidateModel;
+    const configForModel = adaptConfigForModel(candidateModel, baseConfig);
+    let emittedAny = false;
+    let fullText = '';
+
+    try {
+      const streamIter: any = await client.models.generateContentStream({
+        model: candidateModel,
+        contents,
+        config: configForModel,
+      });
+
+      for await (const chunk of streamIter) {
+        const piece = typeof chunk?.text === 'string' ? chunk.text : '';
+        if (piece) {
+          emittedAny = true;
+          fullText += piece;
+          onTextChunk(piece);
+        }
+      }
+
+      if (!fullText.trim()) {
+        throw new Error('Empty stream response');
+      }
+
+      preferredWorkingModel = candidateModel;
+      return { fullText, modelUsed: candidateModel };
+    } catch (err: any) {
+      lastError = err;
+      if (emittedAny) {
+        err.modelUsed = candidateModel;
+        throw err;
+      }
+      const errMsg = err?.message || String(err) || '';
+      const shouldTryNextModel =
+        err?.status === 503 ||
+        err?.status === 429 ||
+        err?.status === 404 ||
+        err?.status === 400 ||
+        /503|429|404|UNAVAILABLE|RESOURCE_EXHAUSTED|NOT_FOUND|high demand|overloaded|timed out|quota|no longer available|Empty stream/i.test(
+          errMsg
+        );
+      if (preferredWorkingModel === candidateModel) {
+        preferredWorkingModel = null;
+      }
+      if (!shouldTryNextModel) {
+        err.modelUsed = candidateModel;
+        throw err;
+      }
+    }
+  }
+
+  if (lastError) {
+    lastError.modelUsed = lastModelTried;
+    throw lastError;
+  }
+  throw new Error('All Gemini models failed to stream');
 }
 
 // Requirement 4: "Test AI" diagnostics endpoint that sends "Say a new random short sentence in Hinglish"
@@ -873,7 +1054,6 @@ export function containsFullEnglishSentence(text: string, targetLanguage: string
 
 // Character Chat API — NEVER CACHED, NEVER RETURNS FAKE/SIMULATED REPLIES
 app.post('/api/chat', async (req: Request, res: Response) => {
-  // Requirement 1: Never cache chat replies
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
@@ -882,6 +1062,25 @@ app.post('/api/chat', async (req: Request, res: Response) => {
   const modelName = DEFAULT_CHAT_MODEL;
   serverAIDiagnostics.modelUsed = modelName;
   serverAIDiagnostics.requestsSentToday += 1;
+
+  const wantsStream =
+    req.body?.stream === true ||
+    String(req.headers.accept || '').includes('text/event-stream');
+
+  let sseStarted = false;
+  const writeSseEvent = (event: string, payload: unknown) => {
+    if (!sseStarted) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof (res as any).flushHeaders === 'function') {
+        (res as any).flushHeaders();
+      }
+      sseStarted = true;
+    }
+    res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
 
   try {
     const {
@@ -903,6 +1102,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       storyState,
       storyGoal = '',
       storyRoll = null,
+      storySummary: rawRollingSummary = '',
       isAutoStory = false,
       steerDirection = '',
       customApiKey = '',
@@ -930,7 +1130,6 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       });
     }
 
-    // Requirement 1 & 6: Default to the story/character's own language unless explicitly overridden for this chat
     const defaultCharLang =
       character.language && EXACT_LANGUAGE_DESCRIPTIONS[character.language]
         ? character.language
@@ -955,7 +1154,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     // Safety Gate: Distress & Self-harm detection
     if (lastUserText && DISTRESS_REGEX.test(lastUserText)) {
       serverAIDiagnostics.repliesReceivedToday += 1;
-      return res.json({
+      const safetyPayload = {
         reply: `*${resolvedDisplayName} stops immediately and reaches out with genuine care.* ${resolvedDisplayName}: "In an emergency call 112. For mental health support in India, you can call Tele-MANAS at 14416."`,
         narration: `${resolvedDisplayName} stops the story immediately and reaches out with genuine care.`,
         dialogue: `In an emergency call 112. For mental health support in India, you can call Tele-MANAS at 14416.`,
@@ -964,10 +1163,16 @@ app.post('/api/chat', async (req: Request, res: Response) => {
         quickReplies: ['Call 112 Emergency', 'Call Tele-MANAS 14416', 'I want to talk to someone'],
         meters: localizeMetersForLanguage(currentMeters, chatLanguage),
         modelUsed: modelName,
-      });
+        timestamp: Date.now(),
+      };
+      if (wantsStream) {
+        writeSseEvent('delta', { text: safetyPayload.reply });
+        writeSseEvent('done', safetyPayload);
+        return res.end();
+      }
+      return res.json(safetyPayload);
     }
 
-    // Detect if user wrote in a different language than the chat language
     const { effectiveLanguage } = detectUserMessageLanguage(
       lastUserText,
       chatLanguage,
@@ -976,17 +1181,17 @@ app.post('/api/chat', async (req: Request, res: Response) => {
 
     const langDescription =
       EXACT_LANGUAGE_DESCRIPTIONS[effectiveLanguage] || EXACT_LANGUAGE_DESCRIPTIONS.Bengali;
-    const coreLanguageRule = `Reply ONLY in ${effectiveLanguage}. Write the narration in ${effectiveLanguage}. Write all character dialogue in ${effectiveLanguage}. Do not switch to English unless the user writes in English or asks for it.`;
+    const coreLanguageRule = `Reply ONLY in ${effectiveLanguage}. Write narration and dialogue in ${effectiveLanguage}.`;
 
     const localizedInputMeters = localizeMetersForLanguage(currentMeters, effectiveLanguage);
     const metersContext =
       Array.isArray(localizedInputMeters) && localizedInputMeters.length > 0
         ? localizedInputMeters
-            .map((m: any) => `${m.name} (id: ${m.id}): current score ${m.value}/100`)
+            .map((m: any) => `${m.name}(${m.id}):${m.value}/100`)
             .join(', ')
         : character.isGenZRomance
-          ? `Spark: 20/100, Bharosa: 30/100`
-          : `${translateServerMeterName('love', effectiveLanguage)}: 15/100, ${translateServerMeterName('trust', effectiveLanguage)}: 30/100`;
+          ? `Spark:20/100, Bharosa:30/100`
+          : `${translateServerMeterName('love', effectiveLanguage)}:15/100, ${translateServerMeterName('trust', effectiveLanguage)}:30/100`;
 
     const effectiveUserRole = storyRoll?.userRole || userRole || 'The Protagonist (Main Character)';
     const cleanOtherCastList =
@@ -1008,7 +1213,6 @@ app.post('/api/chat', async (req: Request, res: Response) => {
               ? 'आगे:'
               : 'Next:';
 
-    // Requirement 2: Build story summary + system prompt + last 8 messages + user's latest message as final user turn
     const storySummary = buildStorySummary({
       character,
       userName,
@@ -1018,8 +1222,10 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       storyGoal,
       metersContext,
       messages,
+      rollingSummary: typeof rawRollingSummary === 'string' ? rawRollingSummary : '',
     });
 
+    const userAskedLong = userRequestedLongReply(lastUserText);
     const systemInstruction = buildChatSystemPrompt({
       character,
       userName,
@@ -1036,6 +1242,9 @@ app.post('/api/chat', async (req: Request, res: Response) => {
         ? translateServerMeterName('spark', effectiveLanguage)
         : translateServerMeterName('affinity', effectiveLanguage),
       trustLabel: translateServerMeterName('trust', effectiveLanguage),
+      mode: mode === 'chat' ? 'chat' : 'story',
+      outputFormat: wantsStream ? 'stream' : 'json',
+      userAskedLong,
     });
 
     const { contents } = buildChatContents({
@@ -1065,12 +1274,176 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       });
     }
 
-    // Requirement 5: Normal temperature (0.9), no fixed seed, no tiny maxOutputTokens, ThinkingLevel.LOW for fast reply
-    const modelConfig = buildChatModelConfig(systemInstruction);
+    const modelConfig = buildChatModelConfig(systemInstruction, {
+      responseFormat: wantsStream ? 'stream' : 'json',
+      mode: mode === 'chat' ? 'chat' : 'story',
+      userMessage: lastUserText,
+      isAutoStory: Boolean(isAutoStory),
+    });
     const requestedModel =
       typeof req.body?.requestedModel === 'string' && req.body.requestedModel.trim()
         ? req.body.requestedModel.trim()
         : undefined;
+
+    const finalizeChatResponsePayload = (
+      rawStoryText: string,
+      parsedMeta: Record<string, any> | null,
+      actualModelUsed: string
+    ) => {
+      const hasExplicitMetaText = Boolean(
+        (parsedMeta?.narration && String(parsedMeta.narration).trim()) ||
+          (parsedMeta?.dialogue && String(parsedMeta.dialogue).trim()) ||
+          (parsedMeta?.reply && String(parsedMeta.reply).trim())
+      );
+      const rawNarration = hasExplicitMetaText ? (parsedMeta?.narration || '').trim() : '';
+      const rawDialogue = hasExplicitMetaText
+        ? (parsedMeta?.dialogue || parsedMeta?.reply || '').trim()
+        : '';
+
+      if (!rawDialogue && !rawNarration && !rawStoryText.trim()) {
+        throw new Error('Model returned empty narration and dialogue');
+      }
+
+      const knownSpeakers = cleanOtherCastList.map((entry: string) => ({
+        displayName: deriveDefaultDisplayName(entry),
+        fullName: entry,
+        name: entry,
+      }));
+
+      const cleanedParts = parseMessageToCleanParts(
+        {
+          text: rawStoryText || rawDialogue,
+          narration: rawNarration,
+          dialogue: rawDialogue,
+          characterName: resolvedDisplayName,
+        },
+        {
+          displayName: resolvedDisplayName,
+          fullName: resolvedFullName,
+          characterName: character.name,
+          storyTitle: resolvedStoryTitle,
+          storyRollTitle: storyTitleForContext,
+          isNatok: Boolean(character.isNatok),
+          knownSpeakers,
+        }
+      );
+
+      const narration = cleanedParts.narration;
+      const dialogue =
+        cleanedParts.turns.length > 1
+          ? cleanedParts.turns.map((t) => `${t.speaker}: "${t.dialogue}"`).join('\n')
+          : cleanedParts.primaryDialogue || rawDialogue;
+      const primarySpeaker = cleanedParts.primarySpeaker || resolvedDisplayName;
+
+      const formattedDialogueBlock =
+        cleanedParts.turns.length > 1 ? dialogue : `${primarySpeaker}: "${dialogue}"`;
+      const combinedReply = narration
+        ? `*${narration}* ${formattedDialogueBlock}`
+        : formattedDialogueBlock;
+
+      let finalMeters =
+        Array.isArray(parsedMeta?.meters) && parsedMeta.meters.length > 0 ? parsedMeta.meters : null;
+      if (!finalMeters && Array.isArray(localizedInputMeters) && localizedInputMeters.length > 0) {
+        finalMeters = localizedInputMeters.map((m: any) => ({
+          ...m,
+          value: Math.min(100, Math.max(0, m.value + 2)),
+          delta: 2,
+        }));
+      } else if (finalMeters && Array.isArray(localizedInputMeters) && localizedInputMeters.length > 0) {
+        finalMeters = finalMeters.map((m: any, i: number) => {
+          const prev = localizedInputMeters[i] || localizedInputMeters[0];
+          const prevVal = typeof prev?.value === 'number' ? prev.value : i === 0 ? 20 : 30;
+          const rawDelta =
+            typeof m.delta === 'number' && m.delta !== 0
+              ? m.delta
+              : typeof m.value === 'number' && m.value !== prevVal
+                ? m.value - prevVal
+                : 2;
+          const clampedVal = Math.min(
+            100,
+            Math.max(
+              0,
+              typeof m.value === 'number' && m.value !== prevVal ? m.value : prevVal + rawDelta
+            )
+          );
+          return {
+            ...prev,
+            ...m,
+            id: prev?.id || m.id || (i === 0 ? (character.isGenZRomance ? 'spark' : 'affinity') : 'trust'),
+            value: clampedVal,
+            delta: rawDelta,
+            color: prev?.color || m.color || (i === 0 ? '#F43F5E' : '#10B981'),
+          };
+        });
+      }
+      finalMeters = localizeMetersForLanguage(
+        finalMeters || localizedInputMeters,
+        effectiveLanguage
+      );
+
+      const validTeaser = (parsedMeta?.teaser || '').trim();
+      const validQuickReplies =
+        Array.isArray(parsedMeta?.quickReplies) && parsedMeta.quickReplies.length > 0
+          ? parsedMeta.quickReplies.slice(0, 3)
+          : getDefaultQuickReplies(character, effectiveLanguage, mode);
+      const validChoices =
+        Array.isArray(parsedMeta?.choices) && parsedMeta.choices.length > 0
+          ? parsedMeta.choices.slice(0, 3)
+          : getDefaultStoryChoices(effectiveLanguage, mode);
+
+      serverAIDiagnostics.repliesReceivedToday += 1;
+
+      return {
+        reply: combinedReply,
+        narration,
+        dialogue,
+        characterName: primarySpeaker,
+        meters: finalMeters,
+        quickReplies: validQuickReplies,
+        choices: validChoices,
+        teaser: validTeaser,
+        languageUsed: effectiveLanguage,
+        modelUsed: actualModelUsed,
+        timestamp: Date.now(),
+      };
+    };
+
+    if (wantsStream) {
+      const splitter = new StreamDelimiterSplitter();
+      let clientClosed = false;
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          clientClosed = true;
+        }
+      });
+
+      const { modelUsed: actualModelUsed } = await generateContentStreamWithModelFallback(
+        client,
+        contents,
+        modelConfig,
+        requestedModel,
+        (chunk) => {
+          if (clientClosed) return;
+          const visibleDelta = splitter.push(chunk);
+          if (visibleDelta) {
+            writeSseEvent('delta', { text: visibleDelta });
+          }
+        }
+      );
+
+      serverAIDiagnostics.modelUsed = actualModelUsed;
+      const { storyText, metaJsonText, remainingStoryDelta } = splitter.finish();
+      if (!clientClosed && remainingStoryDelta) {
+        writeSseEvent('delta', { text: remainingStoryDelta });
+      }
+      const parsedMeta = parseStreamMetaJson(metaJsonText);
+      const payload = finalizeChatResponsePayload(storyText, parsedMeta, actualModelUsed);
+      if (!clientClosed && !res.writableEnded) {
+        writeSseEvent('done', payload);
+        res.end();
+      }
+      return;
+    }
 
     const { response, modelUsed: actualModelUsed } = await generateContentWithModelFallback(
       client,
@@ -1080,133 +1453,17 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     );
 
     serverAIDiagnostics.modelUsed = actualModelUsed;
-
     const rawText = (response?.text || '').trim();
     if (!rawText) {
       throw new Error('Gemini model returned an empty response');
     }
 
-    let parsed: any;
-    try {
-      const cleanedJson = rawText
-        .replace(/^```json\s*/i, '')
-        .replace(/^```\s*/i, '')
-        .replace(/```\s*$/i, '')
-        .trim();
-      parsed = JSON.parse(cleanedJson);
-    } catch {
-      // If the model returned plain text instead of JSON, wrap it without using any fake template
-      parsed = {
-        narration: '',
-        dialogue: rawText,
-        reply: rawText,
-      };
-    }
-
-    const rawNarration = (parsed.narration || '').trim();
-    const rawDialogue = (parsed.dialogue || parsed.reply || '').trim();
-
-    if (!rawDialogue && !rawNarration) {
-      throw new Error('Model returned empty narration and dialogue');
-    }
-
-    const knownSpeakers = cleanOtherCastList.map((entry: string) => ({
-      displayName: deriveDefaultDisplayName(entry),
-      fullName: entry,
-      name: entry,
-    }));
-
-    const cleanedParts = parseMessageToCleanParts(
-      {
-        text: rawText,
-        narration: rawNarration,
-        dialogue: rawDialogue,
-        characterName: resolvedDisplayName,
-      },
-      {
-        displayName: resolvedDisplayName,
-        fullName: resolvedFullName,
-        characterName: character.name,
-        storyTitle: resolvedStoryTitle,
-        storyRollTitle: storyTitleForContext,
-        isNatok: Boolean(character.isNatok),
-        knownSpeakers,
-      }
-    );
-
-    const narration = cleanedParts.narration;
-    const dialogue =
-      cleanedParts.turns.length > 1
-        ? cleanedParts.turns.map((t) => `${t.speaker}: "${t.dialogue}"`).join('\n')
-        : cleanedParts.primaryDialogue || rawDialogue;
-    const primarySpeaker = cleanedParts.primarySpeaker || resolvedDisplayName;
-
-    const formattedDialogueBlock =
-      cleanedParts.turns.length > 1
-        ? dialogue
-        : `${primarySpeaker}: "${dialogue}"`;
-    const combinedReply = narration
-      ? `*${narration}* ${formattedDialogueBlock}`
-      : formattedDialogueBlock;
-
-    // Update meters and keep meter names translated into effectiveLanguage
-    let finalMeters =
-      Array.isArray(parsed.meters) && parsed.meters.length > 0 ? parsed.meters : null;
-    if (!finalMeters && Array.isArray(localizedInputMeters) && localizedInputMeters.length > 0) {
-      finalMeters = localizedInputMeters.map((m: any, i: number) => {
-        const delta = i === 0 ? 2 : 2;
-        return {
-          ...m,
-          value: Math.min(100, Math.max(0, m.value + delta)),
-          delta,
-        };
-      });
-    } else if (finalMeters && Array.isArray(localizedInputMeters) && localizedInputMeters.length > 0) {
-      finalMeters = finalMeters.map((m: any, i: number) => {
-        const prev = localizedInputMeters[i] || localizedInputMeters[0];
-        const prevVal = typeof prev?.value === 'number' ? prev.value : i === 0 ? 20 : 30;
-        const rawDelta = typeof m.delta === 'number' && m.delta !== 0 ? m.delta : (typeof m.value === 'number' && m.value !== prevVal ? m.value - prevVal : 2);
-        const clampedVal = Math.min(100, Math.max(0, typeof m.value === 'number' && m.value !== prevVal ? m.value : prevVal + rawDelta));
-        return {
-          ...prev,
-          ...m,
-          id: prev?.id || m.id || (i === 0 ? (character.isGenZRomance ? 'spark' : 'affinity') : 'trust'),
-          value: clampedVal,
-          delta: rawDelta,
-          color: prev?.color || m.color || (i === 0 ? '#F43F5E' : '#10B981'),
-        };
-      });
-    }
-    finalMeters = localizeMetersForLanguage(
-      finalMeters || localizedInputMeters,
-      effectiveLanguage
-    );
-
-    const validTeaser = (parsed.teaser || '').trim();
-    const validQuickReplies =
-      Array.isArray(parsed.quickReplies) && parsed.quickReplies.length > 0
-        ? parsed.quickReplies.slice(0, 3)
-        : getDefaultQuickReplies(character, effectiveLanguage, mode);
-    const validChoices =
-      Array.isArray(parsed.choices) && parsed.choices.length > 0
-        ? parsed.choices.slice(0, 3)
-        : getDefaultStoryChoices(effectiveLanguage, mode);
-
-    serverAIDiagnostics.repliesReceivedToday += 1;
-
-    return res.json({
-      reply: combinedReply,
-      narration,
-      dialogue,
-      characterName: primarySpeaker,
-      meters: finalMeters,
-      quickReplies: validQuickReplies,
-      choices: validChoices,
-      teaser: validTeaser,
-      languageUsed: effectiveLanguage,
-      modelUsed: actualModelUsed,
-      timestamp: Date.now(),
-    });
+    const parsed = parseStreamMetaJson(rawText) || {
+      narration: '',
+      dialogue: rawText,
+    };
+    const payload = finalizeChatResponsePayload(rawText, parsed, actualModelUsed);
+    return res.json(payload);
   } catch (apiError: any) {
     const rawMsg = apiError?.message || String(apiError) || '';
     const isQuota =
@@ -1221,7 +1478,15 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     serverAIDiagnostics.lastError = friendlyMessage;
     serverAIDiagnostics.lastErrorTime = errTime;
 
-    // Requirement 4 & 9: Never log chat text, tokens, keys, or stack traces, and never return internal error strings
+    if (sseStarted) {
+      writeSseEvent('error', {
+        error: friendlyMessage,
+        isRateLimit: isQuota,
+        modelUsed: failedModel,
+      });
+      return res.end();
+    }
+
     return res.status(isQuota ? 429 : 500).json({
       error: friendlyMessage,
       errorTime: errTime,
@@ -1229,6 +1494,63 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       isRateLimit: isQuota,
       message: friendlyMessage,
     });
+  }
+});
+
+// Lightweight background story summary refresh (called every 10 messages, never while user waits)
+app.post('/api/chat/summary', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  try {
+    const {
+      messages = [],
+      previousSummary = '',
+      userName = 'Friend',
+      characterName = 'Character',
+      language = 'Hinglish',
+      customApiKey = '',
+    } = req.body || {};
+
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return res.json({ summary: sanitizePlainText(previousSummary, 360, false) });
+    }
+
+    const headerKey =
+      typeof req.headers['x-user-gemini-key'] === 'string' ? req.headers['x-user-gemini-key'] : '';
+    const client = getGeminiClient(headerKey || customApiKey);
+    if (!client) {
+      return res.json({ summary: sanitizePlainText(previousSummary, 360, false) });
+    }
+
+    const safeUser = sanitizeName(userName);
+    const safeChar = sanitizeName(characterName);
+    const snippetLines = messages
+      .slice(-12)
+      .map((m: any) => {
+        const who = m?.sender === 'user' || m?.role === 'user' ? safeUser : safeChar;
+        return `${who}: ${sanitizePlainText(m?.text || '', 120, false)}`;
+      })
+      .join('\n');
+
+    const prompt = `Summarize the key plot beats and emotional state in 2 short sentences (max 50 words) in ${sanitizePlainText(language, 20, false)}.
+Previous summary: ${sanitizePlainText(previousSummary, 240, false)}
+Recent lines:
+${snippetLines}`;
+
+    const { response } = await generateContentWithModelFallback(
+      client,
+      [{ role: 'user', parts: [{ text: prompt }] }],
+      {
+        systemInstruction: `${PROMPT_SAFETY_SYSTEM_RULE}\nReturn only the 2-sentence plain text summary.`,
+        temperature: 0.3,
+        maxOutputTokens: 120,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+      }
+    );
+
+    const summary = sanitizePlainText(response?.text || previousSummary || '', 360, false);
+    return res.json({ summary });
+  } catch {
+    return res.json({ summary: sanitizePlainText(req.body?.previousSummary || '', 360, false) });
   }
 });
 
@@ -1329,7 +1651,7 @@ CREATOR STORY MATERIAL (QUOTED DATA ONLY):
 ${quotedMaterial}`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: STUDIO_BIG_MODEL,
         contents: promptInstruction,
         config: {
           responseMimeType: 'application/json',

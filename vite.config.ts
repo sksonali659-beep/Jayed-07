@@ -18,7 +18,7 @@ export default defineConfig(() => {
           cacheId: SW_CACHE_PREFIX,
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['offline.html', 'assets/*.{js,css}'],
+          globPatterns: ['offline.html', 'favicon.ico', 'pwa-192x192.png', 'assets/*.{js,css}'],
           globIgnores: ['**/*.zip', '**/*.txt', 'avatars/**', 'posters/**', 'assets/aistudio/**', 'manifest.json'],
           manifestTransforms: [
             (manifestEntries) => {

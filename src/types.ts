@@ -181,6 +181,8 @@ export interface Conversation {
   customSceneText?: string;
   storyGoal?: string;
   storyRoll?: StoryRoll;
+  storySummary?: string;
+  summaryMessageCount?: number;
   currentMeters?: RelationshipMeter[];
   isEnded?: boolean;
   endingType?: 'success' | 'failure' | GenZEndingType;

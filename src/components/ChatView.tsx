@@ -86,7 +86,19 @@ import { VoiceCallModal } from './VoiceCallModal';
 import { ReportModal } from './ReportModal';
 import { CrisisHelpModal } from './CrisisHelpModal';
 import { CharacterPortrait } from './CharacterPortrait';
-import { fetchWithBackoff } from '../aiClient';
+import {
+  fetchWithBackoff,
+  streamChatReply,
+  refreshStorySummaryInBackground,
+} from '../aiClient';
+import {
+  MAX_INTER_BUBBLE_DELAY_MS,
+  SERVER_WAKING_NOTICE_MS,
+  STILL_THINKING_NOTICE_MS,
+  buildCompactRollingSummary,
+  extractDisplayDraftFromStreamText,
+  shouldRefreshRollingSummary,
+} from '../utils/chatSpeedUtils';
 import {
   getGenZStoryById,
   resolveGenZVariant,
@@ -103,17 +115,216 @@ import {
   deriveDefaultDisplayName,
 } from '../utils/characterNames';
 import { RemoteAppConfig, DEFAULT_REMOTE_APP_CONFIG } from '../firebase';
-import { getUiCopy, useRotatingLoadingLine } from '../utils/microcopy';
+import { getUiCopy } from '../utils/microcopy';
 import { AnimatedMeterItem } from './MicroInteractionWidgets';
 import { triggerConfetti } from '../utils/confetti';
 import { playSuccessSound } from '../soundEngine';
 import {
-  computeNaturalTypingDelayMs,
   formatCharacterTypingLabel,
   splitReplyIntoBubbles,
   consumeSharedPosterOrigin,
   isReducedMotionEnabled,
 } from '../utils/microInteractions';
+
+interface ChatMessageRowProps {
+  msg: ChatMessage;
+  isFavorited: boolean;
+  isLatestMetered: boolean;
+  isSpeakingThis: boolean;
+  activeDisplayName: string;
+  characterAvatarEmoji: string;
+  characterAccentColor?: string;
+  characterIsNatok: boolean;
+  chatLanguage: AppLanguage;
+  relationshipMeterLabel: string;
+  userName: string;
+  userRole: string;
+  parseMessage: (m: ChatMessage) => ReturnType<typeof parseMessageToCleanParts>;
+  onOpenProfile: () => void;
+  onTouchStartMsg: (m: ChatMessage) => void;
+  onTouchEndMsg: () => void;
+  onSelectMessage: (m: ChatMessage) => void;
+  onSpeakDialogue: (dialogue: string, id: string) => void;
+}
+
+const ChatMessageRow = React.memo<ChatMessageRowProps>(
+  ({
+    msg,
+    isFavorited,
+    isLatestMetered,
+    isSpeakingThis,
+    activeDisplayName,
+    characterAvatarEmoji,
+    characterAccentColor,
+    characterIsNatok,
+    chatLanguage,
+    relationshipMeterLabel,
+    userName,
+    userRole,
+    parseMessage,
+    onOpenProfile,
+    onTouchStartMsg,
+    onTouchEndMsg,
+    onSelectMessage,
+    onSpeakDialogue,
+  }) => {
+    const isUser = msg.sender === 'user';
+    const { narration, turns, primaryDialogue } = parseMessage(msg);
+
+    return (
+      <div
+        className={`flex items-end gap-2 chat-bubble-enter ${isUser ? 'justify-end' : 'justify-start'}`}
+      >
+        {!isUser && (
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-xs flex-shrink-0 bg-[#1F2126] border border-zinc-700 cursor-pointer"
+            aria-label={`View ${activeDisplayName} profile`}
+          >
+            {characterAvatarEmoji}
+          </button>
+        )}
+
+        <div
+          onTouchStart={() => onTouchStartMsg(msg)}
+          onTouchEnd={onTouchEndMsg}
+          onTouchMove={onTouchEndMsg}
+          onTouchCancel={onTouchEndMsg}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onSelectMessage(msg);
+          }}
+          className={`relative ${
+            isUser
+              ? 'max-w-[82%] sm:max-w-md rounded-2xl rounded-br-xs px-3.5 py-2.5 bg-[#E5173F] text-white'
+              : 'w-[90%] sm:max-w-xl rounded-2xl rounded-bl-xs p-3 bg-[#1F2126] border border-zinc-800 text-zinc-100 space-y-2'
+          }`}
+        >
+          {isFavorited && (
+            <div className="absolute -top-2 right-2 px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[9px] text-amber-300 font-bold flex items-center gap-0.5">
+              <Bookmark className="w-2.5 h-2.5 fill-amber-300" />
+              <span>Saved</span>
+            </div>
+          )}
+
+          {!isUser ? (
+            <div className="space-y-2">
+              {msg.meters && msg.meters.length > 0 && (
+                <div className="p-2 rounded-xl bg-black/40 border border-zinc-800/80 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] text-zinc-400 font-medium">
+                    <span className="flex items-center gap-1 text-zinc-300">
+                      <Heart className="w-3 h-3 text-[#E5173F]" />
+                      <span>{relationshipMeterLabel}</span>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {msg.meters.map((meter) => (
+                      <AnimatedMeterItem
+                        key={meter.id || meter.name}
+                        meterId={meter.id || meter.name}
+                        localizedName={translateMeterName(meter.id || meter.name, chatLanguage)}
+                        value={meter.value}
+                        delta={meter.delta}
+                        color={meter.color}
+                        animateChange={isLatestMetered}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {narration && (
+                <div className="message-text select-text text-zinc-400 italic text-xs sm:text-sm leading-relaxed border-l-2 border-zinc-700/60 pl-2.5 py-0.5">
+                  {characterIsNatok && (
+                    <span className="font-bold not-italic text-amber-300 mr-1.5">Sutradhar:</span>
+                  )}
+                  *{narration}*
+                </div>
+              )}
+
+              <div className="pt-0.5 flex items-start justify-between gap-2">
+                <div className="message-text select-text flex-1 text-white font-medium text-xs sm:text-sm leading-relaxed space-y-1">
+                  {turns.map((turn, turnIdx) => {
+                    const isPrimarySpeaker =
+                      turn.speaker.toLowerCase() === activeDisplayName.toLowerCase();
+                    const secondaryPalette = ['#38BDF8', '#A78BFA', '#34D399', '#F472B6', '#FB923C'];
+                    const speakerColor = turn.isNarrator
+                      ? '#FBBF24'
+                      : isPrimarySpeaker
+                        ? characterAccentColor || '#FDE68A'
+                        : secondaryPalette[turnIdx % secondaryPalette.length];
+                    return (
+                      <div key={turnIdx}>
+                        <span className="font-bold mr-1.5" style={{ color: speakerColor }}>
+                          {turn.speaker}:
+                        </span>
+                        <span>{turn.isNarrator ? turn.dialogue : `"${turn.dialogue}"`}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onSpeakDialogue(primaryDialogue, msg.id)}
+                  className={`w-9 h-9 min-w-[36px] min-h-[36px] rounded-full border flex items-center justify-center transition active:scale-95 flex-shrink-0 cursor-pointer ${
+                    isSpeakingThis
+                      ? 'bg-[#E5173F]/20 border-[#E5173F] text-[#E5173F]'
+                      : 'bg-zinc-800/80 border-zinc-700 text-zinc-300'
+                  }`}
+                  aria-label="Read dialogue aloud"
+                >
+                  {isSpeakingThis ? (
+                    <VolumeX className="w-4 h-4" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+
+              {msg.teaser && (
+                <div className="message-text select-text pt-1.5 mt-0.5 border-t border-zinc-800/60 flex items-center gap-1.5 text-xs text-amber-300/90 italic font-medium">
+                  <Sparkles className="w-3 h-3 text-amber-400 flex-shrink-0 not-italic" />
+                  <span>{msg.teaser}</span>
+                </div>
+              )}
+
+              <div className="pt-1 flex items-center justify-between text-[10px] text-zinc-500 border-t border-zinc-800/50">
+                <span>{formatTime12Hour(msg.timestamp)}</span>
+                <button
+                  type="button"
+                  onClick={() => onSelectMessage(msg)}
+                  className="p-1.5 rounded text-zinc-400 active:text-white transition"
+                  aria-label="Message actions"
+                >
+                  <MoreVertical className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <div className="text-[10px] font-bold text-amber-300 mb-1 flex items-center gap-1 border-b border-white/20 pb-0.5">
+                <User className="w-2.5 h-2.5 text-amber-300" />
+                <span>{userName || 'You'}</span>
+                <span className="text-white/60">·</span>
+                <span className="text-amber-100 font-medium">({userRole})</span>
+              </div>
+              <div className="message-text select-text whitespace-pre-wrap text-xs sm:text-sm leading-relaxed font-medium">
+                {msg.text}
+              </div>
+              <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-white/80">
+                <span>{formatTime12Hour(msg.timestamp)}</span>
+                <CheckCheck className="w-3.5 h-3.5 text-white stroke-[2.5]" />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+);
+ChatMessageRow.displayName = 'ChatMessageRow';
 
 interface ChatViewProps {
   character: Character;
@@ -328,8 +539,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
     overflowY: 'hidden',
   });
   const [isLoading, setIsLoading] = useState(false);
+  const [streamingText, setStreamingText] = useState<string>('');
+  const [waitingStage, setWaitingStage] = useState<'typing' | 'waking' | 'thinking'>('typing');
   const uiCopy = getUiCopy(chatLanguage);
-  const rotatingLoadingLine = useRotatingLoadingLine(chatLanguage, isLoading);
+  const storySummaryRef = useRef<string>(conversation?.storySummary || '');
+  const summaryMessageCountRef = useRef<number>(conversation?.summaryMessageCount || 0);
   const [rateLimitError, setRateLimitError] = useState<string | null>(null);
   const [replyFailedError, setReplyFailedError] = useState<string | null>(null);
   const [networkSaveNotice, setNetworkSaveNotice] = useState<string | null>(null);
@@ -552,6 +766,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         sceneId: scene.id,
         customSceneText: customText,
         storyGoal: goalOverride,
+        storySummary: storySummaryRef.current || undefined,
+        summaryMessageCount: summaryMessageCountRef.current || undefined,
         currentMeters: updatedMeters,
         isEnded: !!endingCard,
         endingType: endingCard?.type,
@@ -559,6 +775,42 @@ export const ChatView: React.FC<ChatViewProps> = ({
       });
     },
     [character.id, mode, activeScene, customSceneText, storyGoal, currentMeters, endingCard, storyRoll]
+  );
+
+  // Trigger a non-blocking rolling summary refresh every 10 messages (never while user waits)
+  const maybeRefreshSummaryInBackground = useCallback(
+    (msgs: ChatMessage[], lang: AppLanguage) => {
+      if (!shouldRefreshRollingSummary(msgs.length, summaryMessageCountRef.current)) return;
+      const targetCount = msgs.length;
+      const localFallback = buildCompactRollingSummary(
+        msgs,
+        storySummaryRef.current,
+        profile.name || 'Friend',
+        activeDisplayName
+      );
+      if (localFallback) {
+        storySummaryRef.current = localFallback;
+      }
+      summaryMessageCountRef.current = targetCount;
+
+      setTimeout(() => {
+        refreshStorySummaryInBackground({
+          messages: msgs.slice(-12).map((m) => ({ sender: m.sender, text: m.text })),
+          previousSummary: storySummaryRef.current,
+          userName: profile.name || 'Friend',
+          characterName: activeDisplayName,
+          language: lang,
+          customApiKey: profile.customApiKey,
+        }).then((nextSummary) => {
+          if (nextSummary) {
+            storySummaryRef.current = nextSummary;
+            summaryMessageCountRef.current = targetCount;
+            persistMessages(msgs, currentMetersRef.current);
+          }
+        });
+      }, 0);
+    },
+    [activeDisplayName, profile.name, profile.customApiKey, persistMessages]
   );
 
   // Select partner preference ("Aap kiske saath ye kahani chahte ho?" -> Ladka / Ladki / Koi bhi)
@@ -705,17 +957,33 @@ export const ChatView: React.FC<ChatViewProps> = ({
     return list;
   }, [activeDisplayName, resolvedNames.fullName, character.name, storyRoll?.otherCharacters]);
 
-  // Helper to parse narration and dialogue cleanly from both new & old stored chats
-  const parseMessageParts = (msg: ChatMessage) =>
-    parseMessageToCleanParts(msg, {
-      displayName: activeDisplayName,
-      fullName: resolvedNames.fullName,
-      characterName: character.name,
-      storyTitle: genZStory?.title || character.storyTitle || resolvedNames.storyTitle,
-      storyRollTitle: storyRoll?.title,
-      isNatok: Boolean(character.isNatok),
+  // Memoized parser callback so settled ChatMessageRow instances do not re-render during streaming
+  const parseMessageParts = useCallback(
+    (msg: ChatMessage) =>
+      parseMessageToCleanParts(msg, {
+        displayName: activeDisplayName,
+        fullName: resolvedNames.fullName,
+        characterName: character.name,
+        storyTitle: genZStory?.title || character.storyTitle || resolvedNames.storyTitle,
+        storyRollTitle: storyRoll?.title,
+        isNatok: Boolean(character.isNatok),
+        knownSpeakers,
+      }),
+    [
+      activeDisplayName,
+      resolvedNames.fullName,
+      resolvedNames.storyTitle,
+      character.name,
+      character.storyTitle,
+      character.isNatok,
+      genZStory?.title,
+      storyRoll?.title,
       knownSpeakers,
-    });
+    ]
+  );
+
+  const handleOpenProfileCb = useCallback(() => setShowProfileModal(true), []);
+  const handleSelectMessageCb = useCallback((m: ChatMessage) => setSelectedMessage(m), []);
 
   // Check meters for story ending condition (Happy / Sad "Just Friends" / Surprise for Gen Z stories, or 100 / 0 for classic stories)
   const checkMetersForEnding = (meters: RelationshipMeter[], explicitEnding?: GenZEndingType | null) => {
@@ -836,12 +1104,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
       };
       newMessages = [...messages, userMessage];
       setMessages(newMessages);
-      persistMessages(newMessages, currentMeters);
     }
 
     setInputText('');
     clearChatDraft(character.id);
     setShowSuggestions(false);
+    setStreamingText('');
+    setWaitingStage('typing');
     setIsLoading(true);
 
     if (keepKeyboardOpen) {
@@ -849,6 +1118,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
         inputRef.current?.focus();
       });
     }
+
+    let gotFirstByte = false;
+    const wakingTimer = setTimeout(() => {
+      if (!gotFirstByte) {
+        setWaitingStage('waking');
+      }
+    }, SERVER_WAKING_NOTICE_MS);
+    const thinkingTimer = setTimeout(() => {
+      setWaitingStage((prev) => (prev === 'waking' ? 'waking' : 'thinking'));
+    }, STILL_THINKING_NOTICE_MS);
 
     try {
       const activeLang = chatLanguageRef.current;
@@ -879,50 +1158,58 @@ export const ChatView: React.FC<ChatViewProps> = ({
             storyTitle: character.storyTitle || storyRoll?.title,
           };
 
-      const requestStartTime = Date.now();
-      const response = await fetchWithBackoff(
-        '/api/chat',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            requestId,
-            messageCount: newMessages.length,
-            latestUserMessage: text,
-            character: characterForRequest,
-            messages: newMessages,
-            userName: profile.name || 'Hero',
-            userRole: storyRoll.userRole,
-            storyRoll,
-            userMood: profile.currentMood || 'Happy',
-            scene: {
-              name: localizedSceneObj.name,
-              description: localizedSceneObj.description,
-            },
-            language: activeLang,
-            mode,
-            currentMeters,
-            storyGoal: storyRoll.goal || storyGoal,
-            customApiKey: profile.customApiKey,
-            requestedModel: remoteConfig.geminiModel,
-          }),
+      const streamResult = await streamChatReply({
+        payload: {
+          requestId,
+          messageCount: newMessages.length,
+          latestUserMessage: text,
+          character: characterForRequest,
+          messages: newMessages,
+          userName: profile.name || 'Hero',
+          userRole: storyRoll.userRole,
+          storyRoll,
+          storySummary: storySummaryRef.current,
+          userMood: profile.currentMood || 'Happy',
+          scene: {
+            name: localizedSceneObj.name,
+            description: localizedSceneObj.description,
+          },
+          language: activeLang,
+          mode,
+          currentMeters,
+          storyGoal: storyRoll.goal || storyGoal,
+          customApiKey: profile.customApiKey,
+          requestedModel: remoteConfig.geminiModel,
         },
-        (waitSecs) => {
+        onFirstByte: () => {
+          gotFirstByte = true;
+          clearTimeout(wakingTimer);
+        },
+        onDelta: (chunk) => {
+          gotFirstByte = true;
+          clearTimeout(wakingTimer);
+          setStreamingText((prev) => prev + chunk);
+        },
+        onRetryWait: (waitSecs) => {
           showToast(`The story is pausing for a moment. Retrying in ${waitSecs}s...`);
-        }
-      );
+        },
+      });
 
-      const data = await response.json().catch(() => ({}));
+      clearTimeout(wakingTimer);
+      clearTimeout(thinkingTimer);
 
-      if (response.status === 429 || data.isRateLimit) {
+      const data = streamResult.data || {};
+
+      if (streamResult.status === 429 || streamResult.isRateLimit || data.isRateLimit) {
         setRateLimitError('The story is taking a short break. Try again in a minute.');
         setReplyFailedError('Could not get a reply. Tap to retry.');
+        setStreamingText('');
         setIsLoading(false);
         return;
       }
 
-      if (!response.ok) {
-        throw new Error(data.error || `HTTP ${response.status}`);
+      if (!streamResult.ok) {
+        throw new Error(data.error || `HTTP ${streamResult.status}`);
       }
 
       const narration = (data.narration || '').trim();
@@ -936,18 +1223,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
           ? data.languageUsed
           : activeLang;
 
-      // Update meters and keep meter names translated in chatLanguage
       const rawUpdatedMeters =
         Array.isArray(data.meters) && data.meters.length > 0
           ? data.meters
-          : currentMeters.map((m, i) => ({
+          : currentMeters.map((m) => ({
               ...m,
-              value: Math.min(100, Math.max(0, m.value + (i === 0 ? 2 : 2))),
-              delta: i === 0 ? 2 : 2,
+              value: Math.min(100, Math.max(0, m.value + 2)),
+              delta: 2,
             }));
       const updatedMeters = translateMetersList(rawUpdatedMeters, activeLang);
 
-      // Split long replies into 2 or 3 short bubbles one after another instead of one wall of text
       const bubbleChunks = splitReplyIntoBubbles({
         narration,
         dialogue,
@@ -964,16 +1249,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
           ? data.choices
           : getLocalizedStoryChoices(replyLang);
 
-      // Natural typing delay (0.6s to 1.8s, longer for longer replies) for the first bubble
-      const firstTargetDelay = computeNaturalTypingDelayMs(bubbleChunks[0]?.dialogue || dialogue);
-      const elapsedSinceSend = Date.now() - requestStartTime;
-      const remainingFirstWait = isReducedMotionEnabled()
-        ? 140
-        : Math.max(180, Math.min(1800, firstTargetDelay - elapsedSinceSend));
-      if (remainingFirstWait > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remainingFirstWait));
-      }
-
+      // Clear live streaming draft and show the FIRST bubble immediately (0ms delay)
+      setStreamingText('');
       setCurrentMeters(updatedMeters);
       checkMetersForEnding(updatedMeters, data.endingType);
 
@@ -986,9 +1263,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         const isLastChunk = i === bubbleChunks.length - 1;
 
         if (!isFirstChunk) {
-          const interBubbleDelay = isReducedMotionEnabled()
-            ? 150
-            : Math.min(950, Math.max(600, Math.round(computeNaturalTypingDelayMs(chunk.dialogue) * 0.55)));
+          // Follow-up bubbles appear with at most 300ms spacing (120ms for reduced motion)
+          const interBubbleDelay = isReducedMotionEnabled() ? 120 : Math.min(MAX_INTER_BUBBLE_DELAY_MS, 240);
           await new Promise((resolve) => setTimeout(resolve, interBubbleDelay));
         }
 
@@ -1013,25 +1289,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
         runningMessages = [...runningMessages, bubbleMsg];
         setMessages(runningMessages);
-        persistMessages(runningMessages, updatedMeters);
       }
 
-      incrementDailyAiUsageCount();
+      // Persist chat history, counters, and optional background summary AFTER reply is shown
+      setTimeout(() => {
+        persistMessages(runningMessages, updatedMeters);
+        incrementDailyAiUsageCount();
+        maybeRefreshSummaryInBackground(runningMessages, activeLang);
+      }, 0);
 
       if (data.isSafetyAlert) {
         setShowCrisisModal(true);
       }
 
-      // Read aloud if TTS voice is enabled
       if (profile.ttsVoiceEnabled && 'speechSynthesis' in window && !data.isRateLimit && firstBotMsgId) {
         speakDialogue(dialogue, firstBotMsgId);
       }
-    } catch {
-      setReplyFailedError(uiCopy.chatErrorLine);
+    } catch (err: any) {
+      clearTimeout(wakingTimer);
+      clearTimeout(thinkingTimer);
+      setStreamingText('');
+      const isTimeout = err?.name === 'AbortError';
+      setReplyFailedError(isTimeout ? uiCopy.timeoutRetryLine : uiCopy.chatErrorLine);
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         setNetworkSaveNotice(uiCopy.networkErrorLine);
       }
     } finally {
+      clearTimeout(wakingTimer);
+      clearTimeout(thinkingTimer);
       setIsLoading(false);
     }
   };
@@ -1196,6 +1481,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             mode: 'story',
             currentMeters: currentMetersRef.current,
             storyGoal: storyRoll.goal || storyGoal,
+            storySummary: storySummaryRef.current,
             customApiKey: profile.customApiKey,
             isAutoStory: true,
             steerDirection: activeSteer,
@@ -1203,7 +1489,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         },
         (waitSecs) => {
           showToast(`The story is pausing for a moment. Retrying in ${waitSecs}s...`);
-        }
+        },
+        { isBackgroundAutoRequest: true }
       );
 
       const data = await response.json().catch(() => ({}));
@@ -1586,7 +1873,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     >
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-2xl bg-[#1F2126] border border-[#E5173F]/60 text-white text-xs font-semibold shadow-lg transition-opacity duration-150">
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-2xl bg-[#1F2126] border border-[#E5173F]/60 text-white text-xs font-semibold transition-opacity duration-150">
           {toastMessage}
         </div>
       )}
@@ -1595,9 +1882,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {genZStory && partnerPreference === null && (
         <div
           data-testid="genz-partner-choice-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fadeIn"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 animate-fadeIn"
         >
-          <div className="w-full max-w-sm rounded-3xl bg-[#181920] border border-zinc-700 p-6 shadow-2xl text-white space-y-4">
+          <div className="w-full max-w-sm rounded-3xl bg-[#181920] border border-zinc-700 p-6 text-white space-y-4">
             <div className="flex items-center justify-between">
               <span className="px-2.5 py-1 rounded-full bg-[#E5173F]/20 border border-[#E5173F]/40 text-[10px] font-extrabold uppercase tracking-wider text-rose-300">
                 Gen Z Romance · {genZStory.city}
@@ -1737,11 +2024,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Header Dropdown Menu Modal */}
       {showHeaderMenu && (
         <div
-          className="fixed inset-0 z-50 flex items-start justify-end p-4 pt-16 bg-black/60 backdrop-blur-xs animate-in fade-in"
+          className="fixed inset-0 z-50 flex items-start justify-end p-4 pt-16 bg-black/75 animate-in fade-in"
           onClick={() => setShowHeaderMenu(false)}
         >
           <div
-            className="w-80 max-h-[85vh] overflow-y-auto no-scrollbar rounded-2xl bg-[#1F2126] border border-zinc-700 p-3 shadow-2xl text-white space-y-2.5"
+            className="w-80 max-h-[85vh] overflow-y-auto no-scrollbar rounded-2xl bg-[#1F2126] border border-zinc-700 p-3 text-white space-y-2.5"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Play Guide / Story Roll Overview in Menu */}
@@ -2017,196 +2304,65 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
         )}
 
-        {/* Message Items (last 50 messages initially) */}
-        {visibleMessages.map((msg) => {
-          const isUser = msg.sender === 'user';
-          const isFavorited = favoriteMsgIds.includes(msg.id);
-          const { narration, turns, primaryDialogue } = parseMessageParts(msg);
-
-          return (
-            <div
+        {/* Message Items (last 50 messages initially, memoized so streaming never re-renders settled rows) */}
+        {(() => {
+          const latestMeteredMsgId =
+            [...visibleMessages].reverse().find((m) => m.meters && m.meters.length > 0)?.id || '';
+          return visibleMessages.map((msg) => (
+            <ChatMessageRow
               key={msg.id}
-              className={`flex items-end gap-2 chat-bubble-enter ${isUser ? 'justify-end' : 'justify-start'}`}
-            >
-              {/* Small Character Thumbnail (Requirement 6: Avoid large images inside chat) */}
-              {!isUser && (
-                <button
-                  type="button"
-                  onClick={() => setShowProfileModal(true)}
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-xs flex-shrink-0 bg-[#1F2126] border border-zinc-700 cursor-pointer"
-                  aria-label={`View ${activeDisplayName} profile`}
-                >
-                  {character.avatarEmoji}
-                </button>
-              )}
+              msg={msg}
+              isFavorited={favoriteMsgIds.includes(msg.id)}
+              isLatestMetered={msg.id === latestMeteredMsgId}
+              isSpeakingThis={isSpeaking && activeSpeechId === msg.id}
+              activeDisplayName={activeDisplayName}
+              characterAvatarEmoji={character.avatarEmoji}
+              characterAccentColor={character.accentColor}
+              characterIsNatok={Boolean(character.isNatok)}
+              chatLanguage={chatLanguage}
+              relationshipMeterLabel={playGuideLabels.relationshipMeterLabel}
+              userName={profile.name || 'You'}
+              userRole={storyRoll.userRole}
+              parseMessage={parseMessageParts}
+              onOpenProfile={handleOpenProfileCb}
+              onTouchStartMsg={handleTouchStart}
+              onTouchEndMsg={handleTouchEnd}
+              onSelectMessage={handleSelectMessageCb}
+              onSpeakDialogue={speakDialogue}
+            />
+          ));
+        })()}
 
-              {/* Message Bubble Container (Requirement 4: Long-press opens menu; allow selecting message text) */}
-              <div
-                onTouchStart={() => handleTouchStart(msg)}
-                onTouchEnd={handleTouchEnd}
-                onTouchMove={handleTouchEnd}
-                onTouchCancel={handleTouchEnd}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setSelectedMessage(msg);
-                }}
-                className={`relative ${
-                  isUser
-                    ? 'max-w-[82%] sm:max-w-md rounded-2xl rounded-br-xs px-3.5 py-2.5 bg-[#E5173F] text-white'
-                    : 'w-[90%] sm:max-w-xl rounded-2xl rounded-bl-xs p-3 bg-[#1F2126] border border-zinc-800 text-zinc-100 space-y-2'
-                }`}
-              >
-                {/* Bookmarked Indicator */}
-                {isFavorited && (
-                  <div className="absolute -top-2 right-2 px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[9px] text-amber-300 font-bold flex items-center gap-0.5">
-                    <Bookmark className="w-2.5 h-2.5 fill-amber-300" />
-                    <span>Saved</span>
+        {/* Live streaming reply bubble (renders incoming text immediately without re-rendering settled messages) */}
+        {isLoading && streamingText.trim().length > 0 && (() => {
+          const draft = extractDisplayDraftFromStreamText(streamingText, activeDisplayName);
+          return (
+            <div className="flex items-end gap-2 justify-start will-change-transform" data-testid="chat-streaming-bubble">
+              <div className="w-7 h-7 rounded-full bg-[#1F2126] border border-zinc-700 flex items-center justify-center text-xs flex-shrink-0">
+                {character.avatarEmoji}
+              </div>
+              <div className="w-[90%] sm:max-w-xl rounded-2xl rounded-bl-xs p-3 bg-[#1F2126] border border-zinc-800 text-zinc-100 space-y-1.5">
+                {draft.narration && (
+                  <div className="text-zinc-400 italic text-xs sm:text-sm leading-relaxed border-l-2 border-zinc-700/60 pl-2.5 py-0.5">
+                    *{draft.narration}*
                   </div>
                 )}
-
-                {/* AI BUBBLE CONTENT */}
-                {!isUser ? (
-                  <div className="space-y-2">
-                    {/* Part A: Relationship Meter Block with smooth fill, number counting, floating +2/-3 delta, and big-change flash */}
-                    {msg.meters && msg.meters.length > 0 && (
-                      <div className="p-2 rounded-xl bg-black/40 border border-zinc-800/80 space-y-1.5">
-                        <div className="flex items-center justify-between text-[10px] text-zinc-400 font-medium">
-                          <span className="flex items-center gap-1 text-zinc-300">
-                            <Heart className="w-3 h-3 text-[#E5173F]" />
-                            <span>{playGuideLabels.relationshipMeterLabel}</span>
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          {msg.meters.map((meter) => {
-                            const localizedMeterName = translateMeterName(
-                              meter.id || meter.name,
-                              chatLanguage
-                            );
-                            const latestMeteredMsg = [...visibleMessages]
-                              .reverse()
-                              .find((m) => m.meters && m.meters.length > 0);
-                            const isLatestMsg = msg.id === latestMeteredMsg?.id;
-
-                            return (
-                              <AnimatedMeterItem
-                                key={meter.id || meter.name}
-                                meterId={meter.id || meter.name}
-                                localizedName={localizedMeterName}
-                                value={meter.value}
-                                delta={meter.delta}
-                                color={meter.color}
-                                animateChange={isLatestMsg}
-                              />
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Part B: Narration in Gray Italic Text (selectable text) */}
-                    {narration && (
-                      <div className="message-text select-text text-zinc-400 italic text-xs sm:text-sm leading-relaxed border-l-2 border-zinc-700/60 pl-2.5 py-0.5">
-                        {character.isNatok && (
-                          <span className="font-bold not-italic text-amber-300 mr-1.5">
-                            Sutradhar:
-                          </span>
-                        )}
-                        *{narration}*
-                      </div>
-                    )}
-
-                    {/* Part C: Character Dialogue in White Normal Text + Read-aloud icon */}
-                    <div className="pt-0.5 flex items-start justify-between gap-2">
-                      <div className="message-text select-text flex-1 text-white font-medium text-xs sm:text-sm leading-relaxed space-y-1">
-                        {turns.map((turn, turnIdx) => {
-                          const isPrimarySpeaker =
-                            turn.speaker.toLowerCase() === activeDisplayName.toLowerCase();
-                          const secondaryPalette = ['#38BDF8', '#A78BFA', '#34D399', '#F472B6', '#FB923C'];
-                          const speakerColor = turn.isNarrator
-                            ? '#FBBF24'
-                            : isPrimarySpeaker
-                              ? character.accentColor || '#FDE68A'
-                              : secondaryPalette[turnIdx % secondaryPalette.length];
-                          return (
-                            <div key={turnIdx}>
-                              <span
-                                className="font-bold mr-1.5"
-                                style={{ color: speakerColor }}
-                              >
-                                {turn.speaker}:
-                              </span>
-                              <span>{turn.isNarrator ? turn.dialogue : `"${turn.dialogue}"`}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* Read-aloud button */}
-                      <button
-                        type="button"
-                        onClick={() => speakDialogue(primaryDialogue, msg.id)}
-                        className={`w-9 h-9 min-w-[36px] min-h-[36px] rounded-full border flex items-center justify-center transition active:scale-95 flex-shrink-0 cursor-pointer ${
-                          isSpeaking && activeSpeechId === msg.id
-                            ? 'bg-[#E5173F]/20 border-[#E5173F] text-[#E5173F]'
-                            : 'bg-zinc-800/80 border-zinc-700 text-zinc-300'
-                        }`}
-                        aria-label="Read dialogue aloud"
-                      >
-                        {isSpeaking && activeSpeechId === msg.id ? (
-                          <VolumeX className="w-4 h-4" />
-                        ) : (
-                          <Volume2 className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-
-                    {/* Next Teaser Line */}
-                    {msg.teaser && (
-                      <div className="message-text select-text pt-1.5 mt-0.5 border-t border-zinc-800/60 flex items-center gap-1.5 text-xs text-amber-300/90 italic font-medium">
-                        <Sparkles className="w-3 h-3 text-amber-400 flex-shrink-0 not-italic" />
-                        <span>{msg.teaser}</span>
-                      </div>
-                    )}
-
-                    {/* Footer timestamp and context menu */}
-                    <div className="pt-1 flex items-center justify-between text-[10px] text-zinc-500 border-t border-zinc-800/50">
-                      <span>{formatTime12Hour(msg.timestamp)}</span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedMessage(msg)}
-                        className="p-1.5 rounded text-zinc-400 active:text-white transition"
-                        aria-label="Message actions"
-                      >
-                        <MoreVertical className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  /* USER BUBBLE */
-                  <div>
-                    <div className="text-[10px] font-bold text-amber-300 mb-1 flex items-center gap-1 border-b border-white/20 pb-0.5">
-                      <User className="w-2.5 h-2.5 text-amber-300" />
-                      <span>{profile.name || 'You'}</span>
-                      <span className="text-white/60">·</span>
-                      <span className="text-amber-100 font-medium">({storyRoll.userRole})</span>
-                    </div>
-                    <div className="message-text select-text whitespace-pre-wrap text-xs sm:text-sm leading-relaxed font-medium">
-                      {msg.text}
-                    </div>
-                    <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-white/80">
-                      <span>{formatTime12Hour(msg.timestamp)}</span>
-                      <CheckCheck className="w-3.5 h-3.5 text-white stroke-[2.5]" />
-                    </div>
+                {draft.dialogue && (
+                  <div className="text-white font-medium text-xs sm:text-sm leading-relaxed">
+                    <span className="font-bold mr-1.5" style={{ color: character.accentColor || '#FDE68A' }}>
+                      {activeDisplayName}:
+                    </span>
+                    <span>{draft.dialogue}</span>
                   </div>
                 )}
               </div>
             </div>
           );
-        })}
+        })()}
 
-        {/* AI Typing Indicator showing character's own name ("Isha is typing...") and bouncing dots */}
-        {isLoading && (
-          <div className="flex items-end gap-2 justify-start chat-bubble-enter" data-testid="chat-typing-indicator">
+        {/* AI Typing Indicator showing character's own name immediately + 5s server waking / 6s still thinking */}
+        {isLoading && !streamingText.trim() && (
+          <div className="flex items-end gap-2 justify-start chat-bubble-enter will-change-transform" data-testid="chat-typing-indicator">
             <div className="w-7 h-7 rounded-full bg-[#1F2126] border border-zinc-700 flex items-center justify-center text-xs flex-shrink-0">
               {character.avatarEmoji}
             </div>
@@ -2228,9 +2384,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <span className="text-[11px] font-bold text-white" data-testid="chat-typing-name">
                 {formatCharacterTypingLabel(activeDisplayName)}
               </span>
-              <span className="text-[11px] text-zinc-400 hidden sm:inline" data-testid="chat-loading-line">
-                · {rotatingLoadingLine}
-              </span>
+              {waitingStage === 'waking' && (
+                <span className="text-[11px] text-amber-300" data-testid="chat-loading-line">
+                  · {uiCopy.serverWakingLine}
+                </span>
+              )}
+              {waitingStage === 'thinking' && (
+                <span className="text-[11px] text-zinc-400" data-testid="chat-loading-line">
+                  · {uiCopy.stillThinkingLine}
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -2266,7 +2429,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         <button
           type="button"
           onClick={() => scrollToBottom(true)}
-          className="absolute bottom-32 right-4 z-30 w-12 h-12 min-w-[48px] min-h-[48px] rounded-full bg-[#1F2126] border border-zinc-700 text-white shadow-lg flex items-center justify-center active:scale-95 transition cursor-pointer"
+          className="absolute bottom-32 right-4 z-30 w-12 h-12 min-w-[48px] min-h-[48px] rounded-full bg-[#1F2126] border border-zinc-700 text-white flex items-center justify-center active:scale-95 transition will-change-transform cursor-pointer"
           aria-label="Scroll to bottom"
         >
           <ArrowDown className="w-5 h-5 text-[#E5173F]" />
@@ -2519,14 +2682,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
             type="submit"
             onMouseDown={(e) => e.preventDefault()}
             disabled={!inputText.trim() || isLoading}
-            className="w-12 h-12 min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-[#E5173F] text-white shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition flex-shrink-0 cursor-pointer"
+            className="w-12 h-12 min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-[#E5173F] text-white disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition will-change-transform flex-shrink-0 cursor-pointer"
             aria-label="Send message"
           >
             <Send className="w-5 h-5" />
           </button>
         </form>
 
-        {/* Requirement 3: Small message under the input bar when AI call fails: "Could not get a reply. Tap to retry." with a Retry button */}
+        {/* Requirement 3: Small message under the input bar when AI call fails: friendly error + Retry button */}
         {replyFailedError && (
           <div
             role="alert"
@@ -2543,7 +2706,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             }}
             className="px-3.5 py-2 bg-rose-950/90 border-t border-rose-500/40 flex items-center justify-between gap-2 text-xs text-rose-200 max-w-2xl mx-auto cursor-pointer"
           >
-            <span>{uiCopy.chatErrorLine}</span>
+            <span>{replyFailedError}</span>
             <button
               type="button"
               onClick={(e) => {
@@ -2569,11 +2732,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Steer Story Direction Modal (Requirement 4) */}
       {showSteerModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/85 animate-in fade-in"
           onClick={() => setShowSteerModal(false)}
         >
           <div
-            className="w-full max-w-sm rounded-3xl bg-[#1F2126] border border-zinc-700 p-5 shadow-2xl text-white space-y-4 animate-in slide-in-from-bottom-3"
+            className="w-full max-w-sm rounded-3xl bg-[#1F2126] border border-zinc-700 p-5 text-white space-y-4 animate-in slide-in-from-bottom-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
@@ -2643,8 +2806,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       {/* Auto Story Quota-Guard Limit Modal (Requirement 6) */}
       {showAutoLimitModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-sm rounded-3xl bg-[#1F2126] border border-zinc-700 p-6 shadow-2xl text-center space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 animate-in fade-in">
+          <div className="w-full max-w-sm rounded-3xl bg-[#1F2126] border border-zinc-700 p-6 text-center space-y-4">
             <div className="w-14 h-14 rounded-full mx-auto flex items-center justify-center bg-amber-500/10 border border-amber-500/30">
               <Play className="w-7 h-7 text-amber-400 fill-amber-400" />
             </div>
@@ -2667,7 +2830,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   scheduleNextAutoPart(600);
                   showToast(`${uiCopy.moveAhead} (+${maxAutoParts})`);
                 }}
-                className="flex-1 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs transition active:scale-95 cursor-pointer shadow-lg"
+                className="flex-1 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs transition active:scale-95 cursor-pointer"
               >
                 {uiCopy.moveAhead} (+{maxAutoParts})
               </button>
@@ -2688,13 +2851,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       {/* Story Ending Card Modal (Happy / Sad "Just Friends" / Surprise / Classic) */}
       {endingCard && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-sm rounded-3xl bg-[#1F2126] border border-zinc-700 p-6 shadow-2xl text-center space-y-4">
-            <div className="w-16 h-16 rounded-full mx-auto flex items-center justify-center bg-zinc-900 border border-zinc-700 shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 animate-in fade-in">
+          <div className="w-full max-w-sm rounded-3xl bg-[#1F2126] border border-zinc-700 p-6 text-center space-y-4">
+            <div className="w-16 h-16 rounded-full mx-auto flex items-center justify-center bg-zinc-900 border border-zinc-700">
               {endingCard.type === 'success' || endingCard.type === 'happy' ? (
-                <Trophy className="w-8 h-8 text-amber-400 animate-bounce" />
+                <Trophy className="w-8 h-8 text-amber-400" />
               ) : endingCard.type === 'surprise' ? (
-                <Sparkles className="w-8 h-8 text-amber-400 animate-pulse" />
+                <Sparkles className="w-8 h-8 text-amber-400" />
               ) : (
                 <Heart className="w-8 h-8 text-[#E5173F]" />
               )}
@@ -2740,7 +2903,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               {/* Play again Button */}
               <button
                 onClick={handleRestartChat}
-                className="w-full py-3 rounded-full bg-[#E5173F] hover:bg-[#c91235] text-white font-bold text-xs shadow-lg active:scale-95 transition cursor-pointer flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-full bg-[#E5173F] hover:bg-[#c91235] text-white font-bold text-xs active:scale-95 transition cursor-pointer flex items-center justify-center gap-2"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>Play again</span>
@@ -2760,11 +2923,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Message Context Menu Modal */}
       {selectedMessage && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-in fade-in"
           onClick={() => setSelectedMessage(null)}
         >
           <div
-            className="w-64 rounded-2xl bg-[#1F2126] border border-zinc-700 p-2 shadow-2xl text-white space-y-1"
+            className="w-64 rounded-2xl bg-[#1F2126] border border-zinc-700 p-2 text-white space-y-1"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-3 py-2 border-b border-zinc-800 text-[11px] text-zinc-400 font-semibold truncate">

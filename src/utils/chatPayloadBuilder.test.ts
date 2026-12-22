@@ -97,10 +97,27 @@ test('Requirement 2 & 5 & 6: buildChatSystemPrompt includes story summary, langu
   assert.ok(systemPrompt.includes('Discover Kabir secret notebook'));
 });
 
-test('Requirement 5: buildChatModelConfig uses temperature ~0.9, no fixed seed, and no small maxOutputTokens', () => {
-  const config = buildChatModelConfig('Test system instruction');
-  assert.equal(config.temperature, CHAT_TEMPERATURE);
-  assert.equal(config.seed, undefined);
-  assert.equal(config.maxOutputTokens, undefined);
-  assert.equal(config.responseMimeType, 'application/json');
+test('Requirement 5: buildChatModelConfig uses temperature ~0.9, no fixed seed, bounded maxOutputTokens, and minimal thinking', () => {
+  const normalChatCfg = buildChatModelConfig('Test system instruction', {
+    mode: 'chat',
+    responseFormat: 'stream',
+  });
+  assert.equal(normalChatCfg.temperature, CHAT_TEMPERATURE);
+  assert.equal(normalChatCfg.seed, undefined);
+  assert.equal(normalChatCfg.maxOutputTokens, 320);
+  assert.equal(normalChatCfg.responseMimeType, undefined);
+  assert.ok(normalChatCfg.thinkingConfig);
+
+  const storyCfg = buildChatModelConfig('Test system instruction', {
+    mode: 'story',
+    responseFormat: 'json',
+  });
+  assert.equal(storyCfg.maxOutputTokens, 550);
+  assert.equal(storyCfg.responseMimeType, 'application/json');
+
+  const longCfg = buildChatModelConfig('Test system instruction', {
+    mode: 'chat',
+    userMessage: 'Please tell me a long detailed story',
+  });
+  assert.equal(longCfg.maxOutputTokens, 750);
 });

@@ -747,11 +747,14 @@ export interface LocalizedUiCopy {
   emptyStreakBody: string;
   emptyStreakCta: string;
 
-  // Friendly In-Character Errors
+  // Friendly In-Character Errors & Fast Loading Lines
   chatErrorLine: string;
   rateLimitErrorLine: string;
   networkErrorLine: string;
   genericErrorLine: string;
+  serverWakingLine: string;
+  stillThinkingLine: string;
+  timeoutRetryLine: string;
 }
 
 const UI_COPY: Record<AppLanguage, LocalizedUiCopy> = {
@@ -801,6 +804,9 @@ const UI_COPY: Record<AppLanguage, LocalizedUiCopy> = {
     rateLimitErrorLine: 'Thoda saans le lo yaar! Do pal ruko, phir baat aage badhate hain.',
     networkErrorLine: 'Internet thoda nakhre dikha raha hai. Connection check karke wapas aao!',
     genericErrorLine: 'Kuch chhota sa gadbad ho gaya yaar. Chalo ek baar phir koshish karte hain.',
+    serverWakingLine: 'Server jaag raha hai, ek minute...',
+    stillThinkingLine: 'Still thinking...',
+    timeoutRetryLine: 'Jawab aane mein zyada waqt lag raha hai. Retry par tap karo.',
   },
   Hindi: {
     letUsStart: 'चलो शुरू करें',
@@ -848,6 +854,9 @@ const UI_COPY: Record<AppLanguage, LocalizedUiCopy> = {
     rateLimitErrorLine: 'थोड़ा साँस ले लो यार! दो पल रुको, फिर बात आगे बढ़ाते हैं।',
     networkErrorLine: 'इंटरनेट थोड़ा नखरे दिखा रहा है। कनेक्शन चेक करके वापस आओ!',
     genericErrorLine: 'कुछ छोटी सी गड़बड़ हो गई यार। चलो एक बार फिर कोशिश करते हैं।',
+    serverWakingLine: 'सर्वर जाग रहा है, एक मिनट...',
+    stillThinkingLine: 'अभी सोच रहा है...',
+    timeoutRetryLine: 'जवाब आने में ज़्यादा समय लग रहा है। फिर से कोशिश करें।',
   },
   Banglish: {
     letUsStart: 'Cholo shuru kori',
@@ -895,6 +904,9 @@ const UI_COPY: Record<AppLanguage, LocalizedUiCopy> = {
     rateLimitErrorLine: 'Ektu dom niye nao bondhu! Du-pala thamo, tarpor abar adda cholbe.',
     networkErrorLine: 'Internet ektu bayna korche. Connection-ta dekhe abar phire esho!',
     genericErrorLine: 'Chhoto ekta golmal hoye geche. Cholo aar ekbar cheshta kori.',
+    serverWakingLine: 'Server jagche, ektu daro...',
+    stillThinkingLine: 'Ekhono bhabche...',
+    timeoutRetryLine: 'Uttor ashte deri hochhe. Retry-te tap koro.',
   },
   Bengali: {
     letUsStart: 'চলো শুরু করি',
@@ -942,6 +954,9 @@ const UI_COPY: Record<AppLanguage, LocalizedUiCopy> = {
     rateLimitErrorLine: 'একটু দম নিয়ে নাও বন্ধু! দু-পল থামো, তারপর আবার আড্ডা চলবে।',
     networkErrorLine: 'ইন্টারনেট একটু বায়না করছে। কানেকশনটা দেখে আবার ফিরে এসো!',
     genericErrorLine: 'ছোট একটা গোলমাল হয়ে গেছে। চলো আর একবার চেষ্টা করি।',
+    serverWakingLine: 'সার্ভার জাগছে, একটু দাঁড়াও...',
+    stillThinkingLine: 'এখনো ভাবছে...',
+    timeoutRetryLine: 'উত্তর আসতে বেশি সময় লাগছে। আবার চেষ্টা করো।',
   },
   English: {
     letUsStart: 'Let’s dive in',
@@ -989,6 +1004,9 @@ const UI_COPY: Record<AppLanguage, LocalizedUiCopy> = {
     rateLimitErrorLine: 'Easy there! Give it a few seconds to catch its breath, then try again.',
     networkErrorLine: 'Looks like your internet is acting up. Check your signal and try again!',
     genericErrorLine: 'Something tripped backstage. Let’s give that one more try.',
+    serverWakingLine: 'Server is waking up, just a moment...',
+    stillThinkingLine: 'Still thinking...',
+    timeoutRetryLine: 'This is taking longer than usual. Tap Retry to try again.',
   },
 };
 

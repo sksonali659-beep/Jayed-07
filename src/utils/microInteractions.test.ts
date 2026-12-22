@@ -11,20 +11,15 @@ import {
   consumeSharedPosterOrigin,
 } from './microInteractions';
 
-test('Requirement 4: computeNaturalTypingDelayMs returns 600ms to 1800ms, longer for longer replies', () => {
-  const shortDelay = computeNaturalTypingDelayMs('Haan bilkul!');
-  const mediumDelay = computeNaturalTypingDelayMs(
-    'Arre suno na, aaj shaam ko chai tapri pe milte hain aur poori baat karte hain.'
+test('Fast chat: computeNaturalTypingDelayMs returns 0ms (no artificial wait)', () => {
+  assert.equal(computeNaturalTypingDelayMs('Haan bilkul!'), 0);
+  assert.equal(
+    computeNaturalTypingDelayMs(
+      'Arre suno na, aaj shaam ko chai tapri pe milte hain aur poori baat karte hain.'
+    ),
+    0
   );
-  const longDelay = computeNaturalTypingDelayMs(
-    'Aaj college mein itna kuch ho gaya ki main bata bhi nahi sakti! Pehle toh professor ne surprise quiz rakh diya, phir baarish shuru ho gayi aur hum sab canteen mein phas gaye. Tum kahan the itni der se?'
-  );
-  const hugeDelay = computeNaturalTypingDelayMs('x'.repeat(1000));
-
-  assert.ok(shortDelay >= 600 && shortDelay <= 1800);
-  assert.ok(mediumDelay > shortDelay);
-  assert.ok(longDelay > mediumDelay);
-  assert.equal(hugeDelay, 1800);
+  assert.equal(computeNaturalTypingDelayMs('x'.repeat(1000)), 0);
 });
 
 test('Requirement 4: formatCharacterTypingLabel includes the character name', () => {

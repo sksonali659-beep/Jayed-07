@@ -113,6 +113,11 @@ export const ProfileSetupView: React.FC<ProfileSetupViewProps> = ({
 
       {/* Top Banner */}
       <div className="pt-2 text-center z-10">
+        <img
+          src="/logo.png"
+          alt="Kahani AI Logo"
+          className="w-12 h-12 mx-auto mb-2 object-contain rounded-xl shadow-lg"
+        />
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[12px] bg-[#E5173F]/15 border border-[#E5173F]/30 text-white type-xs font-semibold mb-1.5">
           <Sparkles className="w-3.5 h-3.5 text-[#E5173F]" />
           <span>Almost Ready</span>

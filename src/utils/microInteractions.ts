@@ -157,14 +157,11 @@ export function triggerHaptic(durationMs = 10): boolean {
 }
 
 /**
- * Requirement 4: Natural typing delay between 0.6s (600ms) and 1.8s (1800ms),
- * longer for longer replies.
+ * Artificial typing delay removed so the first reply bubble appears immediately (0ms).
+ * Retained for API compatibility.
  */
-export function computeNaturalTypingDelayMs(replyText: string): number {
-  const cleanLength = (replyText || '').trim().length;
-  // Base 600ms + 4.5ms per character up to 1800ms max
-  const computed = 600 + Math.round(cleanLength * 4.5);
-  return Math.min(1800, Math.max(600, computed));
+export function computeNaturalTypingDelayMs(_replyText: string): number {
+  return 0;
 }
 
 /**

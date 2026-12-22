@@ -175,6 +175,8 @@ export default function App() {
     });
 
     testFirestoreConnection().catch(() => {});
+    // Wake sleeping server in background while user chooses a story
+    fetch('/api/health', { method: 'GET', cache: 'no-store' }).catch(() => {});
     const unsubConfig = subscribeToRemoteAppConfig((cfg) => {
       setRemoteConfig(cfg);
       applyRemoteStreakConfig(cfg.streakRewards, cfg.supportLink);
