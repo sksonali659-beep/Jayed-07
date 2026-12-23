@@ -137,6 +137,157 @@ app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
   return res.status(500).json({ error: 'Request could not be processed.' });
 });
 
+app.get(['/privacy-policy', '/privacy-policy/'], (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+
+  res.type('html').send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="index, follow">
+  <title>Privacy Policy | Kahani AI</title>
+  <meta name="description" content="Privacy Policy for Kahani AI by Zulfiqar Studios.">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      background: #090909;
+      color: #eee;
+      font-family: Arial, sans-serif;
+      line-height: 1.7;
+    }
+    main {
+      max-width: 850px;
+      margin: 30px auto;
+      padding: 30px;
+      background: #151515;
+      border: 1px solid #383020;
+      border-radius: 16px;
+    }
+    h1, h2 { color: #d8b45a; }
+    h1 { font-size: 32px; }
+    h2 { margin-top: 28px; font-size: 20px; }
+    a { color: #e5c36b; }
+    .brand { color: #d8b45a; font-weight: bold; }
+    .date { color: #aaa; font-size: 14px; }
+    footer {
+      margin-top: 35px;
+      padding-top: 20px;
+      border-top: 1px solid #383020;
+      color: #aaa;
+      font-size: 13px;
+    }
+    @media(max-width: 500px) {
+      main { padding: 20px; }
+      h1 { font-size: 26px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <div class="brand">ZULFIQAR STUDIOS</div>
+  <h1>Privacy Policy</h1>
+  <p class="date">Effective date: December 23, 2026</p>
+
+  <p>
+    Welcome to Kahani AI. This Privacy Policy explains how Kahani AI
+    handles information when you use our application and services.
+  </p>
+
+  <h2>1. Information We May Collect</h2>
+  <p>
+    Depending on how you use the app, we may process account authentication
+    information, prompts, messages, story requests, and technical information
+    required to operate and protect the service.
+  </p>
+
+  <h2>2. How We Use Information</h2>
+  <p>
+    Information is used to provide AI conversations and creative features,
+    authenticate users, maintain service security, prevent misuse, enforce
+    rate limits, and troubleshoot technical problems.
+  </p>
+
+  <h2>3. AI Services and Third Parties</h2>
+  <p>
+    Kahani AI uses Google Gemini services to process AI requests.
+    Information submitted for AI generation may be sent to Google's services
+    for processing.
+  </p>
+  <p>
+    Firebase services may be used for authentication and related app
+    functionality. These services are subject to their own privacy policies.
+  </p>
+  <p>
+    Google Privacy Policy:
+    <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">
+      https://policies.google.com/privacy
+    </a>
+  </p>
+
+  <h2>4. Technical and Security Information</h2>
+  <p>
+    Our server may process IP addresses and request information to enforce
+    security protections, rate limits, and prevent abuse. We may also maintain
+    technical counters for AI requests, successful replies, and errors.
+  </p>
+
+  <h2>5. Data Storage and Retention</h2>
+  <p>
+    Information may be processed or stored by the services required to operate
+    Kahani AI. Retention periods depend on the relevant service and its
+    configuration. We do not promise a specific deletion period in this policy.
+  </p>
+
+  <h2>6. Data Sharing</h2>
+  <p>
+    We do not sell personal information. Information may be processed by
+    service providers when necessary to provide, secure, and maintain
+    Kahani AI.
+  </p>
+
+  <h2>7. Children's Privacy</h2>
+  <p>
+    Kahani AI is not intended to knowingly collect personal information
+    from children in violation of applicable laws. Parents or guardians
+    may contact us with privacy concerns.
+  </p>
+
+  <h2>8. Your Privacy Choices</h2>
+  <p>
+    For questions or requests concerning your information, contact our
+    support email. We will review requests subject to applicable laws
+    and technical requirements.
+  </p>
+
+  <h2>9. Changes to This Policy</h2>
+  <p>
+    We may update this Privacy Policy when our services or practices change.
+    The updated version will be published on this page with a revised
+    effective date.
+  </p>
+
+  <h2>10. Contact Us</h2>
+  <p>
+    If you have questions about this Privacy Policy, contact:
+    <a href="mailto:kahaniai.official.service@gmail.com">
+      kahaniai.official.service@gmail.com
+    </a>
+  </p>
+
+  <footer>
+    © 2026 Zulfiqar Studios. All rights reserved.<br>
+    Kahani AI — Privacy Policy
+  </footer>
+</main>
+</body>
+</html>`);
+});
+
+
+
 // Google SecureToken public certificates cache for verifying Firebase ID tokens
 let googlePublicCertsCache: Record<string, string> = {};
 let googleCertsExpiresAt = 0;
