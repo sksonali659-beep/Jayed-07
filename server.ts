@@ -2589,7 +2589,18 @@ function getSimulatedTwoTruths(character: any, language = 'Bengali') {
 // Requirement 4: Digital Asset Links route for Android Trusted Web Activity (TWA)
 app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json');
-  res.status(200).send('[]');
+  res.status(200).json([
+    {
+      relation: ["delegate_permission/common.handle_all_urls"],
+      target: {
+        namespace: "android_app",
+        package_name: "com.zulfiqar.kahaniai",
+        sha256_cert_fingerprints: [
+          "85:CD:14:07:67:1F:9F:5B:A2:50:34:F4:1F:24:E6:B8:50:11:13:35:13:39:CD:CC:5A:C3:F9:17:4E:EE:44:BA"
+        ]
+      }
+    }
+  ]);
 });
 
 // Vite middleware in dev or static files in production
